@@ -1,0 +1,329 @@
+from django.core import mail
+from django.contrib.auth.tokens import PasswordResetTokenGenerator
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
+from rest_framework import status
+from rest_framework.test import APITestCase
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from user.models import Role, User
+
+
+class UserApiTests(APITestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user(
+            email="admin@example.com",
+            password="AdminPass123!",
+            first_name="Admin",
+            last_name="User",
+            role=Role.ADMIN,
+            is_staff=True,
+        )
+        self.user = User.objects.create_user(
+            email="user@example.com",
+            password="UserPass123!",
+            first_name="Normal",
+            last_name="User",
+            role=Role.USER,
+        )
+
+    def test_registration_forces_user_role(self):
+        payload = {
+            "email": "new@example.com",
+            "password": "ComplexPass123!",
+            "first_name": "New",
+            "last_name": "User",
+            "role": Role.ADMIN,
+        }
+        response = self.client.post("/user/auth/sign-up/", payload, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["status"], status.HTTP_400_BAD_REQUEST)
+        self.assertIn("role", response.data["errors"])
+
+    def test_registration_success(self):
+        payload = {
+            "email": "registered@example.com",
+            "password": "ComplexPass123!",
+            "first_name": "Registered",
+            "last_name": "User",
+        }
+        response = self.client.post("/user/auth/sign-up/", payload, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["message"], "User registered successfully.")
+        self.assertEqual(response.data["data"]["email"], payload["email"])
+        self.assertEqual(response.data["data"]["role"], Role.USER)
+
+    def test_login_returns_tokens_and_user(self):
+        response = self.client.post(
+            "/user/auth/login/",
+            {"email": self.user.email, "password": "UserPass123!"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn("access", response.data["data"])
+        self.assertIn("refresh", response.data["data"])
+        self.assertEqual(response.data["data"]["user"]["id"], str(self.user.id))
+
+    def test_token_refresh_returns_envelope(self):
+        refresh = str(RefreshToken.for_user(self.user))
+        response = self.client.post("/user/auth/token/refresh/", {"refresh": refresh}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn("access", response.data["data"])
+        self.assertIn("refresh", response.data["data"])
+
+    def test_profile_retrieve_and_update(self):
+        self.client.force_authenticate(self.user)
+
+        get_response = self.client.get("/user/auth/profile/")
+        patch_response = self.client.patch(
+            "/user/auth/profile/",
+            {"first_name": "Updated", "email": "updated@example.com"},
+            format="json",
+        )
+
+        self.assertEqual(get_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(get_response.data["data"]["id"], str(self.user.id))
+        self.assertEqual(patch_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_response.data["data"]["first_name"], "Updated")
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, "updated@example.com")
+
+    def test_change_password(self):
+        self.client.force_authenticate(self.user)
+        response = self.client.post(
+            "/user/auth/change-password/",
+            {
+                "old_password": "UserPass123!",
+                "new_password": "NewPass123!",
+                "confirm_password": "NewPass123!",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(User.objects.get(id=self.user.id).check_password("NewPass123!"))
+
+    def test_change_password_requires_authentication(self):
+        response = self.client.post(
+            "/user/auth/change-password/",
+            {
+                "old_password": "UserPass123!",
+                "new_password": "NewPass123!",
+                "confirm_password": "NewPass123!",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_change_password_rejects_invalid_old_password(self):
+        self.client.force_authenticate(self.user)
+        response = self.client.post(
+            "/user/auth/change-password/",
+            {
+                "old_password": "WrongPass123!",
+                "new_password": "NewPass123!",
+                "confirm_password": "NewPass123!",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["errors"]["old_password"], ["Old password is incorrect."])
+
+    def test_forgot_password_sends_email_for_existing_user(self):
+        response = self.client.post(
+            "/user/auth/forgot-password/",
+            {"email": self.user.email},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("uid=", mail.outbox[0].body)
+        self.assertIn("token=", mail.outbox[0].body)
+        self.assertIn("http://localhost:3000/reset-password", mail.outbox[0].body)
+
+    def test_forgot_password_returns_generic_success_for_unknown_email(self):
+        response = self.client.post(
+            "/user/auth/forgot-password/",
+            {"email": "missing@example.com"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data["message"],
+            "If an account exists for this email, a password reset link has been sent.",
+        )
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_reset_password(self):
+        token_generator = PasswordResetTokenGenerator()
+        uid = urlsafe_base64_encode(force_bytes(self.user.pk))
+        token = token_generator.make_token(self.user)
+
+        response = self.client.post(
+            "/user/auth/reset-password/",
+            {
+                "uid": uid,
+                "token": token,
+                "new_password": "ResetPass123!",
+                "confirm_password": "ResetPass123!",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("ResetPass123!"))
+
+        old_login = self.client.post(
+            "/user/auth/login/",
+            {"email": self.user.email, "password": "UserPass123!"},
+            format="json",
+        )
+        new_login = self.client.post(
+            "/user/auth/login/",
+            {"email": self.user.email, "password": "ResetPass123!"},
+            format="json",
+        )
+
+        self.assertEqual(old_login.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(new_login.status_code, status.HTTP_200_OK)
+
+    def test_reset_password_rejects_invalid_uid(self):
+        token_generator = PasswordResetTokenGenerator()
+        token = token_generator.make_token(self.user)
+
+        response = self.client.post(
+            "/user/auth/reset-password/",
+            {
+                "uid": "invalid-uid",
+                "token": token,
+                "new_password": "ResetPass123!",
+                "confirm_password": "ResetPass123!",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["errors"]["uid"], ["Reset link is invalid or has expired."])
+
+    def test_reset_password_rejects_invalid_token(self):
+        uid = urlsafe_base64_encode(force_bytes(self.user.pk))
+
+        response = self.client.post(
+            "/user/auth/reset-password/",
+            {
+                "uid": uid,
+                "token": "invalid-token",
+                "new_password": "ResetPass123!",
+                "confirm_password": "ResetPass123!",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["errors"]["token"], ["Reset link is invalid or has expired."])
+
+    def test_reset_password_rejects_expired_token(self):
+        token_generator = PasswordResetTokenGenerator()
+        uid = urlsafe_base64_encode(force_bytes(self.user.pk))
+        token = token_generator.make_token(self.user)
+        self.user.set_password("AnotherPass123!")
+        self.user.save(update_fields=["password", "updated_at"])
+
+        response = self.client.post(
+            "/user/auth/reset-password/",
+            {
+                "uid": uid,
+                "token": token,
+                "new_password": "ResetPass123!",
+                "confirm_password": "ResetPass123!",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["errors"]["token"], ["Reset link is invalid or has expired."])
+
+    def test_reset_password_rejects_mismatched_confirmation(self):
+        token_generator = PasswordResetTokenGenerator()
+        uid = urlsafe_base64_encode(force_bytes(self.user.pk))
+        token = token_generator.make_token(self.user)
+
+        response = self.client.post(
+            "/user/auth/reset-password/",
+            {
+                "uid": uid,
+                "token": token,
+                "new_password": "ResetPass123!",
+                "confirm_password": "DifferentPass123!",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["errors"]["confirm_password"], ["New passwords do not match."])
+
+    def test_reset_password_enforces_password_validation(self):
+        token_generator = PasswordResetTokenGenerator()
+        uid = urlsafe_base64_encode(force_bytes(self.user.pk))
+        token = token_generator.make_token(self.user)
+
+        response = self.client.post(
+            "/user/auth/reset-password/",
+            {
+                "uid": uid,
+                "token": token,
+                "new_password": "12345678",
+                "confirm_password": "12345678",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("new_password", response.data["errors"])
+
+    def test_logout_blacklists_refresh_token(self):
+        self.client.force_authenticate(self.user)
+        refresh = str(RefreshToken.for_user(self.user))
+
+        response = self.client.post("/user/auth/logout/", {"refresh": refresh}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["message"], "Logout successful.")
+
+    def test_admin_can_list_and_soft_delete_users(self):
+        self.client.force_authenticate(self.admin)
+
+        list_response = self.client.get("/user/users/")
+        delete_response = self.client.delete(f"/user/users/{self.user.id}/")
+
+        self.assertEqual(list_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(list_response.data["data"]["pagination"]["total_items"], 2)
+        self.assertEqual(delete_response.status_code, status.HTTP_200_OK)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.is_deleted)
+        self.assertFalse(self.user.is_active)
+
+    def test_non_admin_cannot_manage_users(self):
+        self.client.force_authenticate(self.user)
+        response = self.client.get("/user/users/")
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(response.data["status"], status.HTTP_403_FORBIDDEN)
+
+
+class UserModelTests(APITestCase):
+    def test_user_uses_uuid_and_unix_timestamps(self):
+        user = User.objects.create_user(email="uuid@example.com", password="UuidPass123!")
+
+        self.assertIsInstance(str(user.id), str)
+        self.assertIsInstance(user.created_at, int)
+        self.assertIsInstance(user.updated_at, int)

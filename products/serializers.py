@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from products.models import Product, ProductCategory
+from user.models import Role
 
 
 class ProductCategorySerializer(serializers.ModelSerializer):
@@ -41,32 +42,30 @@ class ProductWriteSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Stock cannot be negative.")
         return value
 
+    def validate(self, attrs):
+        instance = getattr(self, "instance", None)
+        stock = attrs.get("stock", getattr(instance, "stock", 0))
 
-class ProductListSerializer(serializers.ModelSerializer):
+        if stock == 0:
+            attrs["is_available"] = False
+        elif "is_available" not in attrs:
+            attrs["is_available"] = True
+
+        return attrs
+
+
+class ProductCategorySummarySerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(format="hex_verbose", read_only=True)
-    category_id = serializers.UUIDField(source="category.id", format="hex_verbose", read_only=True)
-    category_name = serializers.CharField(source="category.name", read_only=True)
 
     class Meta:
-        model = Product
-        fields = (
-            "id",
-            "name",
-            "price",
-            "category_id",
-            "category_name",
-            "stock",
-            "is_available",
-            "created_at",
-            "updated_at",
-        )
+        model = ProductCategory
+        fields = ("id", "name")
         read_only_fields = fields
 
 
-class ProductDetailSerializer(serializers.ModelSerializer):
+class ProductReadSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(format="hex_verbose", read_only=True)
-    category = ProductCategorySerializer(read_only=True)
-    category_id = serializers.PrimaryKeyRelatedField(source="category", read_only=True)
+    category = ProductCategorySummarySerializer(read_only=True)
 
     class Meta:
         model = Product
@@ -75,7 +74,6 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             "name",
             "description",
             "price",
-            "category_id",
             "category",
             "stock",
             "is_available",
@@ -83,3 +81,10 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             "updated_at",
         )
         read_only_fields = fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get("request")
+        if request and getattr(request.user, "role", None) == Role.USER:
+            data.pop("stock", None)
+        return data

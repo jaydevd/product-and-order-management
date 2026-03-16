@@ -1,11 +1,14 @@
 from decimal import Decimal
+from io import StringIO
 
 from django.core.cache import cache
+from django.core.management import call_command
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from products.cache_utils import make_product_detail_cache_key
 from products.models import Product, ProductCategory
+from products.seed_catalog import SEEDED_CATEGORY_COUNT, SEEDED_PRODUCT_COUNT
 from user.models import Role, User
 
 
@@ -37,20 +40,54 @@ class ProductApiTests(APITestCase):
             is_available=True,
         )
 
+    def assert_product_response_shape(
+        self,
+        payload,
+        *,
+        expected_name,
+        expected_description,
+        expected_category,
+        expected_stock=None,
+        stock_visible=True,
+    ):
+        self.assertEqual(payload["name"], expected_name)
+        self.assertEqual(payload["description"], expected_description)
+        self.assertEqual(payload["category"], {"id": str(expected_category.id), "name": expected_category.name})
+        self.assertNotIn("category_id", payload)
+        self.assertNotIn("category_name", payload)
+        self.assertEqual(set(payload["category"].keys()), {"id", "name"})
+        if stock_visible:
+            self.assertEqual(payload["stock"], expected_stock)
+        else:
+            self.assertNotIn("stock", payload)
+
     def test_product_list_supports_filters_search_and_pagination(self):
         self.client.force_authenticate(self.user)
         response = self.client.get(f"/products/?category={self.category.id}&search=Laptop&page=1&page_size=1")
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["data"]["pagination"]["total_items"], 1)
-        self.assertEqual(response.data["data"]["items"][0]["name"], "Laptop")
+        self.assert_product_response_shape(
+            response.data["data"]["items"][0],
+            expected_name="Laptop",
+            expected_description="Portable workstation",
+            expected_category=self.category,
+            stock_visible=False,
+        )
 
     def test_product_detail_is_cached(self):
         self.client.force_authenticate(self.user)
         response = self.client.get(f"/products/{self.product.id}/")
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        cache_key = make_product_detail_cache_key(self.product.id)
+        self.assert_product_response_shape(
+            response.data["data"],
+            expected_name="Laptop",
+            expected_description="Portable workstation",
+            expected_category=self.category,
+            stock_visible=False,
+        )
+        cache_key = make_product_detail_cache_key(self.product.id, "user")
         self.assertIsNotNone(cache.get(cache_key))
 
     def test_manager_can_create_product(self):
@@ -66,7 +103,85 @@ class ProductApiTests(APITestCase):
         response = self.client.post("/products/", payload, format="json")
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(response.data["data"]["name"], "Monitor")
+        self.assert_product_response_shape(
+            response.data["data"],
+            expected_name="Monitor",
+            expected_description="4K monitor",
+            expected_category=self.category,
+            expected_stock=10,
+        )
+
+    def test_manager_can_partially_update_product_with_normalized_response(self):
+        self.client.force_authenticate(self.manager)
+        response = self.client.patch(
+            f"/products/{self.product.id}/",
+            {"stock": 100, "is_available": True},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assert_product_response_shape(
+            response.data["data"],
+            expected_name="Laptop",
+            expected_description="Portable workstation",
+            expected_category=self.category,
+            expected_stock=100,
+        )
+        self.assertEqual(response.data["data"]["stock"], 100)
+        self.assertTrue(response.data["data"]["is_available"])
+
+    def test_manager_can_fully_update_product_with_normalized_response(self):
+        self.client.force_authenticate(self.manager)
+        response = self.client.put(
+            f"/products/{self.product.id}/",
+            {
+                "name": "Laptop Pro",
+                "description": "Upgraded workstation",
+                "price": "2499.99",
+                "category": str(self.other_category.id),
+                "stock": 8,
+                "is_available": True,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assert_product_response_shape(
+            response.data["data"],
+            expected_name="Laptop Pro",
+            expected_description="Upgraded workstation",
+            expected_category=self.other_category,
+            expected_stock=8,
+        )
+        self.assertEqual(response.data["data"]["price"], "2499.99")
+
+    def test_manager_can_view_stock_in_list_response(self):
+        self.client.force_authenticate(self.manager)
+        response = self.client.get(f"/products/?category={self.category.id}&search=Laptop&page=1&page_size=1")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assert_product_response_shape(
+            response.data["data"]["items"][0],
+            expected_name="Laptop",
+            expected_description="Portable workstation",
+            expected_category=self.category,
+            expected_stock=5,
+        )
+
+    def test_manager_can_view_stock_in_detail_response(self):
+        self.client.force_authenticate(self.manager)
+        response = self.client.get(f"/products/{self.product.id}/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assert_product_response_shape(
+            response.data["data"],
+            expected_name="Laptop",
+            expected_description="Portable workstation",
+            expected_category=self.category,
+            expected_stock=5,
+        )
+        cache_key = make_product_detail_cache_key(self.product.id, "staff")
+        self.assertIsNotNone(cache.get(cache_key))
 
     def test_regular_user_cannot_create_product(self):
         self.client.force_authenticate(self.user)
@@ -82,11 +197,109 @@ class ProductApiTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
+    def test_create_with_zero_stock_forces_is_available_false(self):
+        self.client.force_authenticate(self.manager)
+        response = self.client.post(
+            "/products/",
+            {
+                "name": "Headphones",
+                "description": "Noise cancelling",
+                "price": "99.99",
+                "category": str(self.category.id),
+                "stock": 0,
+                "is_available": True,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertFalse(response.data["data"]["is_available"])
+        self.assertEqual(response.data["data"]["stock"], 0)
+
+    def test_create_with_zero_stock_defaults_is_available_false(self):
+        self.client.force_authenticate(self.manager)
+        response = self.client.post(
+            "/products/",
+            {
+                "name": "Mouse",
+                "description": "Wireless mouse",
+                "price": "49.99",
+                "category": str(self.category.id),
+                "stock": 0,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertFalse(response.data["data"]["is_available"])
+
+    def test_create_with_positive_stock_defaults_is_available_true(self):
+        self.client.force_authenticate(self.manager)
+        response = self.client.post(
+            "/products/",
+            {
+                "name": "Dock",
+                "description": "USB-C dock",
+                "price": "129.99",
+                "category": str(self.category.id),
+                "stock": 4,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(response.data["data"]["is_available"])
+
+    def test_create_with_positive_stock_preserves_manual_false(self):
+        self.client.force_authenticate(self.manager)
+        response = self.client.post(
+            "/products/",
+            {
+                "name": "Charger",
+                "description": "Fast charger",
+                "price": "29.99",
+                "category": str(self.category.id),
+                "stock": 6,
+                "is_available": False,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertFalse(response.data["data"]["is_available"])
+
+    def test_patch_stock_to_zero_forces_is_available_false(self):
+        self.client.force_authenticate(self.manager)
+        response = self.client.patch(
+            f"/products/{self.product.id}/",
+            {"stock": 0, "is_available": True},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(response.data["data"]["is_available"])
+        self.assertEqual(response.data["data"]["stock"], 0)
+
+    def test_patch_non_stock_fields_keeps_manual_is_available_when_stock_positive(self):
+        self.client.force_authenticate(self.manager)
+        self.product.is_available = False
+        self.product.save(update_fields=["is_available"])
+
+        response = self.client.patch(
+            f"/products/{self.product.id}/",
+            {"price": "1899.99"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(response.data["data"]["is_available"])
+
     def test_admin_can_soft_delete_product(self):
         self.client.force_authenticate(self.admin)
         response = self.client.delete(f"/products/{self.product.id}/")
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(response.data["data"])
         self.product.refresh_from_db()
         self.assertTrue(self.product.is_deleted)
 
@@ -123,3 +336,39 @@ class ProductModelTests(APITestCase):
         self.assertEqual(Product.all_objects.filter(id=product.id, is_deleted=True).count(), 1)
         self.assertIsInstance(category.created_at, int)
         self.assertIsInstance(product.updated_at, int)
+
+
+class ProductCatalogSeedCommandTests(APITestCase):
+    def test_seed_product_catalog_creates_realistic_catalog(self):
+        output = StringIO()
+
+        call_command("seed_product_catalog", stdout=output)
+
+        self.assertGreaterEqual(ProductCategory.objects.count(), 31)
+        self.assertGreaterEqual(Product.objects.count(), 101)
+        self.assertEqual(ProductCategory.objects.count(), SEEDED_CATEGORY_COUNT)
+        self.assertEqual(Product.objects.count(), SEEDED_PRODUCT_COUNT)
+        self.assertEqual(Product.objects.filter(category__isnull=False).count(), SEEDED_PRODUCT_COUNT)
+        self.assertEqual(Product.objects.filter(price__gt=0).count(), SEEDED_PRODUCT_COUNT)
+        self.assertEqual(Product.objects.filter(stock__lt=0).count(), 0)
+        self.assertEqual(Product.objects.filter(stock=0, is_available=True).count(), 0)
+        self.assertIn("Catalog seeded successfully.", output.getvalue())
+
+    def test_seed_product_catalog_replaces_existing_catalog(self):
+        legacy_category = ProductCategory.objects.create(name="Legacy Category", description="Old data")
+        Product.objects.create(
+            name="Legacy Product",
+            description="Old product that should be removed",
+            price=Decimal("99.99"),
+            category=legacy_category,
+            stock=3,
+            is_available=True,
+        )
+
+        call_command("seed_product_catalog")
+        call_command("seed_product_catalog")
+
+        self.assertFalse(ProductCategory.objects.filter(name="Legacy Category").exists())
+        self.assertFalse(Product.objects.filter(name="Legacy Product").exists())
+        self.assertEqual(ProductCategory.objects.count(), SEEDED_CATEGORY_COUNT)
+        self.assertEqual(Product.objects.count(), SEEDED_PRODUCT_COUNT)

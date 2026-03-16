@@ -25,16 +25,16 @@ def increment_cache_version():
     return version + 1
 
 
-def make_product_list_cache_key(query_string):
+def make_product_list_cache_key(query_string, audience="default"):
     """Generate cache key for product list."""
     version = get_cache_version()
-    return f"{PRODUCT_LIST_CACHE_KEY_PREFIX}v{version}:{query_string}"
+    return f"{PRODUCT_LIST_CACHE_KEY_PREFIX}v{version}:{audience}:{query_string}"
 
 
-def make_product_detail_cache_key(product_id):
+def make_product_detail_cache_key(product_id, audience="default"):
     """Generate cache key for product detail."""
     version = get_cache_version()
-    return f"{PRODUCT_DETAIL_CACHE_KEY_PREFIX}v{version}:{product_id}"
+    return f"{PRODUCT_DETAIL_CACHE_KEY_PREFIX}v{version}:{audience}:{product_id}"
 
 
 def cache_product_list(timeout=300):

@@ -11,10 +11,10 @@ from products.models import Product, ProductCategory
 from products.permissions import IsAdmin, ProductWritePermission
 from products.serializers import (
     ProductCategorySerializer,
-    ProductDetailSerializer,
-    ProductListSerializer,
+    ProductReadSerializer,
     ProductWriteSerializer,
 )
+from user.models import Role
 
 
 @extend_schema_view(
@@ -91,15 +91,16 @@ class ProductViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         return Product.objects.select_related("category").order_by("-created_at")
 
+    def get_product_audience(self):
+        return "user" if getattr(self.request.user, "role", None) == Role.USER else "staff"
+
     def get_serializer_class(self):
         if self.action in {"create", "update", "partial_update"}:
             return ProductWriteSerializer
-        if self.action == "list":
-            return ProductListSerializer
-        return ProductDetailSerializer
+        return ProductReadSerializer
 
     def list(self, request, *args, **kwargs):
-        cache_key = make_product_list_cache_key(request.query_params.urlencode())
+        cache_key = make_product_list_cache_key(request.query_params.urlencode(), self.get_product_audience())
         cached_payload = cache.get(cache_key)
         if cached_payload is not None:
             return success_response("Products retrieved successfully.", data=cached_payload)
@@ -113,7 +114,7 @@ class ProductViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
 
     def retrieve(self, request, *args, **kwargs):
         product = self.get_object()
-        cache_key = make_product_detail_cache_key(product.id)
+        cache_key = make_product_detail_cache_key(product.id, self.get_product_audience())
         cached_payload = cache.get(cache_key)
         if cached_payload is not None:
             return success_response("Product retrieved successfully.", data=cached_payload)
@@ -127,7 +128,7 @@ class ProductViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
         serializer.is_valid(raise_exception=True)
         product = serializer.save()
         invalidate_product_cache(scope="all")
-        output = ProductDetailSerializer(product).data
+        output = ProductReadSerializer(product, context=self.get_serializer_context()).data
         return success_response("Product created successfully.", data=output, status_code=status.HTTP_201_CREATED)
 
     def partial_update(self, request, *args, **kwargs):
@@ -135,7 +136,7 @@ class ProductViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
         serializer.is_valid(raise_exception=True)
         product = serializer.save()
         invalidate_product_cache(scope="all")
-        output = ProductDetailSerializer(product).data
+        output = ProductReadSerializer(product, context=self.get_serializer_context()).data
         return success_response("Product updated successfully.", data=output)
 
     def update(self, request, *args, **kwargs):
@@ -143,7 +144,7 @@ class ProductViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
         serializer.is_valid(raise_exception=True)
         product = serializer.save()
         invalidate_product_cache(scope="all")
-        output = ProductDetailSerializer(product).data
+        output = ProductReadSerializer(product, context=self.get_serializer_context()).data
         return success_response("Product updated successfully.", data=output)
 
     def destroy(self, request, *args, **kwargs):

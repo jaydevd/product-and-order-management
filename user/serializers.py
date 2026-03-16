@@ -18,7 +18,6 @@ password_reset_token_generator = PasswordResetTokenGenerator()
 
 class UserSummarySerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(format="hex_verbose", read_only=True)
-    role_display = serializers.CharField(source="get_role_display", read_only=True)
 
     class Meta:
         model = User
@@ -28,7 +27,6 @@ class UserSummarySerializer(serializers.ModelSerializer):
             "first_name",
             "last_name",
             "role",
-            "role_display",
             "is_active",
             "created_at",
             "updated_at",
@@ -72,7 +70,6 @@ class RegisterSerializer(serializers.ModelSerializer):
 
 class ProfileSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(format="hex_verbose", read_only=True)
-    role_display = serializers.CharField(source="get_role_display", read_only=True)
 
     class Meta:
         model = User
@@ -82,11 +79,10 @@ class ProfileSerializer(serializers.ModelSerializer):
             "first_name",
             "last_name",
             "role",
-            "role_display",
             "created_at",
             "updated_at",
         )
-        read_only_fields = ("id", "role", "role_display", "created_at", "updated_at")
+        read_only_fields = ("id", "role", "created_at", "updated_at")
 
     def validate_email(self, value):
         user = self.instance

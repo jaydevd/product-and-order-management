@@ -42,7 +42,6 @@ Example response:
     "first_name": "Asha",
     "last_name": "Patel",
     "role": "user",
-    "role_display": "User",
     "is_active": true,
     "created_at": 1773100000,
     "updated_at": 1773100000
@@ -76,7 +75,6 @@ Example response:
       "first_name": "Asha",
       "last_name": "Patel",
       "role": "user",
-      "role_display": "User",
       "is_active": true,
       "created_at": 1773100000,
       "updated_at": 1773100000

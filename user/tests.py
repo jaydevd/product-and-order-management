@@ -54,6 +54,7 @@ class UserApiTests(APITestCase):
         self.assertEqual(response.data["message"], "User registered successfully.")
         self.assertEqual(response.data["data"]["email"], payload["email"])
         self.assertEqual(response.data["data"]["role"], Role.USER)
+        self.assertNotIn("role_display", response.data["data"])
 
     def test_login_returns_tokens_and_user(self):
         response = self.client.post(
@@ -66,6 +67,7 @@ class UserApiTests(APITestCase):
         self.assertIn("access", response.data["data"])
         self.assertIn("refresh", response.data["data"])
         self.assertEqual(response.data["data"]["user"]["id"], str(self.user.id))
+        self.assertNotIn("role_display", response.data["data"]["user"])
 
     def test_token_refresh_returns_envelope(self):
         refresh = str(RefreshToken.for_user(self.user))
@@ -87,10 +89,34 @@ class UserApiTests(APITestCase):
 
         self.assertEqual(get_response.status_code, status.HTTP_200_OK)
         self.assertEqual(get_response.data["data"]["id"], str(self.user.id))
+        self.assertNotIn("role_display", get_response.data["data"])
         self.assertEqual(patch_response.status_code, status.HTTP_200_OK)
         self.assertEqual(patch_response.data["data"]["first_name"], "Updated")
+        self.assertNotIn("role_display", patch_response.data["data"])
         self.user.refresh_from_db()
         self.assertEqual(self.user.email, "updated@example.com")
+
+    def test_profile_update_ignores_read_only_fields_and_only_updates_authenticated_user(self):
+        self.client.force_authenticate(self.user)
+
+        response = self.client.patch(
+            "/user/auth/profile/",
+            {
+                "id": str(self.admin.id),
+                "role": Role.ADMIN,
+                "email": "self-updated@example.com",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.user.refresh_from_db()
+        self.admin.refresh_from_db()
+        self.assertEqual(self.user.email, "self-updated@example.com")
+        self.assertEqual(self.user.role, Role.USER)
+        self.assertEqual(str(self.user.id), response.data["data"]["id"])
+        self.assertEqual(self.admin.email, "admin@example.com")
+        self.assertEqual(self.admin.role, Role.ADMIN)
 
     def test_change_password(self):
         self.client.force_authenticate(self.user)
@@ -312,12 +338,44 @@ class UserApiTests(APITestCase):
         self.assertTrue(self.user.is_deleted)
         self.assertFalse(self.user.is_active)
 
+    def test_admin_can_update_another_user(self):
+        self.client.force_authenticate(self.admin)
+
+        response = self.client.patch(
+            f"/user/users/{self.user.id}/",
+            {
+                "email": "managed@example.com",
+                "first_name": "Managed",
+                "role": Role.MANAGER,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, "managed@example.com")
+        self.assertEqual(self.user.first_name, "Managed")
+        self.assertEqual(self.user.role, Role.MANAGER)
+
     def test_non_admin_cannot_manage_users(self):
         self.client.force_authenticate(self.user)
         response = self.client.get("/user/users/")
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
         self.assertEqual(response.data["status"], status.HTTP_403_FORBIDDEN)
+
+    def test_non_admin_cannot_update_another_user_via_admin_endpoint(self):
+        self.client.force_authenticate(self.user)
+
+        response = self.client.patch(
+            f"/user/users/{self.admin.id}/",
+            {"first_name": "Hacked"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.admin.refresh_from_db()
+        self.assertEqual(self.admin.first_name, "Admin")
 
 
 class UserModelTests(APITestCase):

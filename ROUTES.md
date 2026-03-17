@@ -99,6 +99,23 @@ Allowed status transitions:
 - `confirmed -> cancelled`
 - `shipped -> delivered`
 
+Order detail notes:
+- detail/create/status responses include embedded `items` plus `timeline`
+- list responses do not include `status_display`
+- amounts use `total_amount`
+
+## Shopping
+
+| Endpoint | Method | Auth | Permission |
+|----------|--------|------|------------|
+| `/shopping/cart/` | `GET` | Yes | Authenticated user |
+| `/shopping/cart/` | `POST` | Yes | Authenticated user |
+| `/shopping/cart/<uuid:product_id>/` | `PATCH` | Yes | Authenticated user |
+| `/shopping/cart/<uuid:product_id>/` | `DELETE` | Yes | Authenticated user |
+| `/shopping/wishlist/` | `GET` | Yes | Authenticated user |
+| `/shopping/wishlist/` | `POST` | Yes | Authenticated user |
+| `/shopping/wishlist/<uuid:product_id>/` | `DELETE` | Yes | Authenticated user |
+
 ## Documentation and Admin
 
 | Endpoint | Method | Notes |

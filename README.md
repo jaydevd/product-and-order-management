@@ -142,12 +142,21 @@ Available services:
 - `PATCH /orders/<uuid:pk>/status/`
 - `POST /orders/<uuid:pk>/cancel/`
 
+### Shopping
+- `GET /shopping/cart/`
+- `POST /shopping/cart/`
+- `PATCH /shopping/cart/<uuid:product_id>/`
+- `DELETE /shopping/cart/<uuid:product_id>/`
+- `GET /shopping/wishlist/`
+- `POST /shopping/wishlist/`
+- `DELETE /shopping/wishlist/<uuid:product_id>/`
+
 ## Query Optimization
 
 - Product queries use `select_related("category")`.
 - Order queries use `select_related("user")`.
-- Order queries use `prefetch_related()` for order items and nested product/category access.
-- Order list responses annotate active item counts to avoid per-row count queries.
+- Order detail responses batch-load related products and categories from the embedded order item `product_id` values.
+- Order list responses derive item counts from embedded order items.
 
 ## Caching
 
@@ -161,13 +170,13 @@ Available services:
 Run the suite:
 
 ```bash
-python manage.py test
+.venv/bin/python manage.py test
 ```
 
 Run with SQLite if PostgreSQL is unavailable locally:
 
 ```bash
-DB_ENGINE=django.db.backends.sqlite3 python manage.py test
+DB_ENGINE=django.db.backends.sqlite3 .venv/bin/python manage.py test
 ```
 
 Coverage command:

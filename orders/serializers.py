@@ -1,9 +1,12 @@
+from decimal import Decimal
+
 from django.db import transaction
 from rest_framework import serializers
 
+from common.models import get_unix_timestamp
 from orders.models import Order, OrderItem, OrderStatus
 from products.models import Product
-from products.serializers import ProductCategorySerializer
+from user.models import Role
 
 
 class OrderItemCreateSerializer(serializers.Serializer):
@@ -11,31 +14,45 @@ class OrderItemCreateSerializer(serializers.Serializer):
     quantity = serializers.IntegerField(min_value=1)
 
 
-class OrderItemProductSerializer(serializers.ModelSerializer):
-    id = serializers.UUIDField(format="hex_verbose", read_only=True)
-    category = ProductCategorySerializer(read_only=True)
+class OrderItemSnapshotCategorySerializer(serializers.Serializer):
+    id = serializers.UUIDField(format="hex_verbose", allow_null=True)
+    name = serializers.CharField()
 
-    class Meta:
-        model = Product
-        fields = ("id", "name", "description", "price", "category", "is_available")
-        read_only_fields = fields
+
+class OrderItemSnapshotProductSerializer(serializers.Serializer):
+    id = serializers.UUIDField(format="hex_verbose", allow_null=True)
+    name = serializers.CharField()
+    description = serializers.CharField()
+    unit_price = serializers.DecimalField(max_digits=10, decimal_places=2)
+    category = OrderItemSnapshotCategorySerializer()
 
 
 class OrderItemReadSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(format="hex_verbose", read_only=True)
-    product = OrderItemProductSerializer(read_only=True)
+    product = serializers.SerializerMethodField()
 
     class Meta:
         model = OrderItem
         fields = ("id", "product", "quantity", "price", "created_at", "updated_at")
         read_only_fields = fields
 
+    def get_product(self, obj):
+        return {
+            "id": str(obj.product_id) if obj.product_id else None,
+            "name": obj.product_name,
+            "description": obj.product_description,
+            "unit_price": obj.product_unit_price,
+            "category": {
+                "id": str(obj.product_category_id) if obj.product_category_id else None,
+                "name": obj.product_category_name,
+            },
+        }
+
 
 class OrderListSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(format="hex_verbose", read_only=True)
     user_id = serializers.UUIDField(source="user.id", format="hex_verbose", read_only=True)
     user_email = serializers.EmailField(source="user.email", read_only=True)
-    status_display = serializers.CharField(source="get_status_display", read_only=True)
     item_count = serializers.SerializerMethodField()
 
     class Meta:
@@ -45,9 +62,8 @@ class OrderListSerializer(serializers.ModelSerializer):
             "user_id",
             "user_email",
             "status",
-            "status_display",
             "item_count",
-            "total_price",
+            "total_amount",
             "created_at",
             "updated_at",
         )
@@ -63,8 +79,8 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(format="hex_verbose", read_only=True)
     user_id = serializers.UUIDField(source="user.id", format="hex_verbose", read_only=True)
     user_email = serializers.EmailField(source="user.email", read_only=True)
-    status_display = serializers.CharField(source="get_status_display", read_only=True)
     items = serializers.SerializerMethodField()
+    timeline = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -73,18 +89,29 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             "user_id",
             "user_email",
             "status",
-            "status_display",
             "items",
-            "total_price",
+            "timeline",
+            "total_amount",
             "created_at",
             "updated_at",
         )
         read_only_fields = fields
 
     def get_items(self, obj):
-        items = obj.items.filter(is_deleted=False)
-        serializer = OrderItemReadSerializer(items, many=True)
-        return serializer.data
+        items = getattr(obj, "prefetched_active_items", None)
+        if items is None:
+            items = obj.items.filter(is_deleted=False).order_by("-created_at")
+        return OrderItemReadSerializer(items, many=True).data
+
+    def get_timeline(self, obj):
+        request = self.context.get("request")
+        if not request:
+            return obj.status_timeline
+
+        role = getattr(request.user, "role", None)
+        if obj.status == OrderStatus.DELIVERED and role not in {Role.ADMIN, Role.MANAGER}:
+            return []
+        return obj.status_timeline
 
 
 class OrderCreateSerializer(serializers.Serializer):
@@ -101,7 +128,7 @@ class OrderCreateSerializer(serializers.Serializer):
         for item in value:
             product = item["product"]
             quantity = item["quantity"]
-            if not product.is_available:
+            if product.is_deleted or not product.is_available:
                 raise serializers.ValidationError(f"Product '{product.name}' is not available.")
             if product.stock < quantity:
                 raise serializers.ValidationError(
@@ -114,11 +141,17 @@ class OrderCreateSerializer(serializers.Serializer):
         user = self.context["request"].user
 
         with transaction.atomic():
-            order = Order.objects.create(user=user, status=OrderStatus.PENDING, total_price=0)
-            total_price = 0
+            timestamp = get_unix_timestamp()
+            order = Order.objects.create(
+                user=user,
+                status=OrderStatus.PENDING,
+                total_amount=Decimal("0.01"),
+                status_timeline=[{"status": OrderStatus.PENDING, "timestamp": timestamp}],
+            )
 
+            total_amount = Decimal("0.00")
             for item in items:
-                product = Product.objects.select_for_update().get(id=item["product"].id)
+                product = Product.objects.select_for_update().select_related("category").get(id=item["product"].id)
                 quantity = item["quantity"]
                 if product.is_deleted or not product.is_available:
                     raise serializers.ValidationError(f"Product '{product.name}' is not available.")
@@ -137,11 +170,16 @@ class OrderCreateSerializer(serializers.Serializer):
                     product=product,
                     quantity=quantity,
                     price=product.price,
+                    product_name=product.name,
+                    product_description=product.description,
+                    product_unit_price=product.price,
+                    product_category_id=product.category_id,
+                    product_category_name=product.category.name,
                 )
-                total_price += product.price * quantity
+                total_amount += product.price * quantity
 
-            order.total_price = total_price
-            order.save(update_fields=["total_price", "updated_at"])
+            order.total_amount = total_amount
+            order.save(update_fields=["total_amount", "updated_at"])
             return order
 
 
@@ -168,3 +206,13 @@ class OrderStatusUpdateSerializer(serializers.ModelSerializer):
             OrderStatus.CANCELLED: set(),
         }
         return next_status in transitions.get(current_status, set())
+
+    def update(self, instance, validated_data):
+        new_status = validated_data["status"]
+        if instance.status != new_status:
+            timeline = list(instance.status_timeline or [])
+            timeline.append({"status": new_status, "timestamp": get_unix_timestamp()})
+            instance.status_timeline = timeline
+        instance.status = new_status
+        instance.save(update_fields=["status", "status_timeline", "updated_at"])
+        return instance

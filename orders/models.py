@@ -21,7 +21,7 @@ class OrderStatus(models.TextChoices):
 
 
 class Order(TimeStampedSoftDeleteModel):
-    """Order model with proper relationships."""
+    """Order model with persisted line items and status timeline."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -33,11 +33,12 @@ class Order(TimeStampedSoftDeleteModel):
         choices=OrderStatus.choices,
         default=OrderStatus.PENDING
     )
-    total_price = models.DecimalField(
+    total_amount = models.DecimalField(
         max_digits=12,
         decimal_places=2,
         validators=[MinValueValidator(Decimal("0.01"))]
     )
+    status_timeline = models.JSONField(default=list, blank=True)
 
     class Meta:
         ordering = ['-created_at']
@@ -52,32 +53,42 @@ class Order(TimeStampedSoftDeleteModel):
 
 
 class OrderItem(TimeStampedSoftDeleteModel):
-    """Order items representing products in an order."""
+    """Immutable order line item with product snapshot fields."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     order = models.ForeignKey(
         Order,
         on_delete=models.CASCADE,
-        related_name='items'
+        related_name="items",
     )
     product = models.ForeignKey(
         Product,
-        on_delete=models.PROTECT,
-        related_name='order_items'
+        on_delete=models.SET_NULL,
+        related_name="order_items",
+        null=True,
+        blank=True,
     )
     quantity = models.PositiveIntegerField(
         validators=[MinValueValidator(1)],
-        help_text="Quantity of the product in this order"
+        help_text="Quantity of the product in this order",
     )
     price = models.DecimalField(
         max_digits=10,
         decimal_places=2,
         validators=[MinValueValidator(Decimal("0.01"))],
-        help_text="Price of the product at the time of order"
+        help_text="Price charged per unit for this order item",
     )
+    product_name = models.CharField(max_length=255)
+    product_description = models.TextField(blank=True)
+    product_unit_price = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    product_category_id = models.UUIDField(null=True, blank=True)
+    product_category_name = models.CharField(max_length=255, blank=True)
 
     class Meta:
-        ordering = ['-created_at']
-        unique_together = ['order', 'product']
+        ordering = ["-created_at"]
 
     def __str__(self):
-        return f"{self.product.name} x {self.quantity}"
+        return f"{self.product_name} x {self.quantity}"

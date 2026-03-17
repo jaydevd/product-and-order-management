@@ -39,8 +39,25 @@ class OrderApiTests(APITestCase):
             stock=15,
             is_available=True,
         )
-        self.order = Order.objects.create(user=self.user, status=OrderStatus.PENDING, total_price=Decimal("799.99"))
-        OrderItem.objects.create(order=self.order, product=self.product, quantity=1, price=self.product.price)
+        self.order = Order.objects.create(
+            user=self.user,
+            status=OrderStatus.PENDING,
+            total_amount=Decimal("799.99"),
+            status_timeline=[{"status": OrderStatus.PENDING, "timestamp": 1773662442}],
+        )
+        OrderItem.objects.create(
+            order=self.order,
+            product=self.product,
+            quantity=1,
+            price=Decimal("799.99"),
+            product_name=self.product.name,
+            product_description=self.product.description,
+            product_unit_price=self.product.price,
+            product_category_id=self.category.id,
+            product_category_name=self.category.name,
+            created_at=1773662442,
+            updated_at=1773662442,
+        )
 
     def test_user_can_create_order_and_stock_is_deducted(self):
         self.client.force_authenticate(self.user)
@@ -54,9 +71,15 @@ class OrderApiTests(APITestCase):
         self.secondary_product.refresh_from_db()
         self.assertEqual(self.secondary_product.stock, 13)
         self.assertEqual(response.data["data"]["items"][0]["product"]["name"], "Headphones")
+        self.assertIn("timeline", response.data["data"])
 
-    def test_user_sees_only_own_orders(self):
-        Order.objects.create(user=self.other_user, status=OrderStatus.PENDING, total_price=Decimal("199.99"))
+    def test_user_sees_only_own_orders_and_list_excludes_status_display(self):
+        Order.objects.create(
+            user=self.other_user,
+            status=OrderStatus.PENDING,
+            total_amount=Decimal("199.99"),
+            status_timeline=[{"status": OrderStatus.PENDING, "timestamp": 1773662442}],
+        )
         self.client.force_authenticate(self.user)
 
         response = self.client.get("/orders/")
@@ -64,9 +87,16 @@ class OrderApiTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["data"]["pagination"]["total_items"], 1)
         self.assertEqual(response.data["data"]["items"][0]["user_id"], str(self.user.id))
+        self.assertNotIn("status_display", response.data["data"]["items"][0])
+        self.assertEqual(response.data["data"]["items"][0]["item_count"], 1)
 
     def test_manager_can_view_all_orders(self):
-        Order.objects.create(user=self.other_user, status=OrderStatus.PENDING, total_price=Decimal("199.99"))
+        Order.objects.create(
+            user=self.other_user,
+            status=OrderStatus.PENDING,
+            total_amount=Decimal("199.99"),
+            status_timeline=[{"status": OrderStatus.PENDING, "timestamp": 1773662442}],
+        )
         self.client.force_authenticate(self.manager)
 
         response = self.client.get("/orders/")
@@ -74,13 +104,45 @@ class OrderApiTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["data"]["pagination"]["total_items"], 2)
 
-    def test_order_detail_includes_product_information(self):
+    def test_order_detail_uses_snapshot_information_after_product_change(self):
+        self.product.name = "Phone Updated"
+        self.product.description = "Updated description"
+        self.product.save(update_fields=["name", "description", "updated_at"])
+
         self.client.force_authenticate(self.user)
         response = self.client.get(f"/orders/{self.order.id}/")
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["data"]["items"][0]["product"]["id"], str(self.product.id))
+        self.assertEqual(response.data["data"]["items"][0]["product"]["name"], "Phone")
         self.assertEqual(response.data["data"]["items"][0]["product"]["category"]["name"], self.category.name)
+
+    def test_order_detail_survives_product_soft_delete(self):
+        self.product.soft_delete()
+
+        self.client.force_authenticate(self.user)
+        response = self.client.get(f"/orders/{self.order.id}/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["data"]["items"][0]["product"]["name"], "Phone")
+        self.assertEqual(response.data["data"]["items"][0]["product"]["id"], str(self.product.id))
+
+    def test_delivered_timeline_hidden_for_user_but_visible_for_manager(self):
+        self.order.status = OrderStatus.DELIVERED
+        self.order.status_timeline = [
+            {"status": OrderStatus.PENDING, "timestamp": 1773662442},
+            {"status": OrderStatus.CONFIRMED, "timestamp": 1773662450},
+            {"status": OrderStatus.SHIPPED, "timestamp": 1773662460},
+            {"status": OrderStatus.DELIVERED, "timestamp": 1773662470},
+        ]
+        self.order.save(update_fields=["status", "status_timeline", "updated_at"])
+
+        self.client.force_authenticate(self.user)
+        user_response = self.client.get(f"/orders/{self.order.id}/")
+        self.assertEqual(user_response.data["data"]["timeline"], [])
+
+        self.client.force_authenticate(self.manager)
+        manager_response = self.client.get(f"/orders/{self.order.id}/")
+        self.assertEqual(len(manager_response.data["data"]["timeline"]), 4)
 
     def test_manager_can_update_order_status(self):
         self.client.force_authenticate(self.manager)
@@ -90,8 +152,9 @@ class OrderApiTests(APITestCase):
             format="json",
         )
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data["data"]["status"], OrderStatus.CONFIRMED)
+        self.assertEqual(response.data["data"]["timeline"][-1]["status"], OrderStatus.CONFIRMED)
 
     def test_user_can_cancel_own_order_and_stock_is_refunded(self):
         self.client.force_authenticate(self.user)
@@ -105,7 +168,7 @@ class OrderApiTests(APITestCase):
         self.assertEqual(self.product.stock, 10)
         self.assertEqual(response.data["data"]["status"], OrderStatus.CANCELLED)
 
-    def test_admin_can_soft_delete_order(self):
+    def test_admin_can_soft_delete_order_and_items(self):
         self.client.force_authenticate(self.admin)
 
         response = self.client.delete(f"/orders/{self.order.id}/")
@@ -131,7 +194,7 @@ class OrderApiTests(APITestCase):
 
 
 class OrderModelTests(APITestCase):
-    def test_order_and_order_item_use_uuid_unix_timestamp_and_soft_delete(self):
+    def test_order_and_order_item_use_unix_timestamp_soft_delete_and_snapshots(self):
         user = User.objects.create_user(email="model@example.com", password="ModelPass123!", role=Role.USER)
         category = ProductCategory.objects.create(name="Model Category", description="Model")
         product = Product.objects.create(
@@ -142,8 +205,23 @@ class OrderModelTests(APITestCase):
             stock=3,
             is_available=True,
         )
-        order = Order.objects.create(user=user, status=OrderStatus.PENDING, total_price=Decimal("99.99"))
-        item = OrderItem.objects.create(order=order, product=product, quantity=1, price=product.price)
+        order = Order.objects.create(
+            user=user,
+            status=OrderStatus.PENDING,
+            total_amount=Decimal("99.99"),
+            status_timeline=[{"status": OrderStatus.PENDING, "timestamp": 1773662442}],
+        )
+        item = OrderItem.objects.create(
+            order=order,
+            product=product,
+            quantity=1,
+            price=product.price,
+            product_name=product.name,
+            product_description=product.description,
+            product_unit_price=product.price,
+            product_category_id=category.id,
+            product_category_name=category.name,
+        )
 
         order.soft_delete()
         item.soft_delete()
@@ -152,3 +230,4 @@ class OrderModelTests(APITestCase):
         self.assertIsInstance(item.updated_at, int)
         self.assertEqual(Order.objects.filter(id=order.id).count(), 0)
         self.assertEqual(OrderItem.objects.filter(id=item.id).count(), 0)
+        self.assertEqual(item.product_name, "Model Product")

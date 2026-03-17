@@ -4,6 +4,7 @@ from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 
+from common.models import get_unix_timestamp
 from common.responses import error_response, success_response
 from common.views import ResponseEnvelopeMixin
 from orders.filters import OrderFilter
@@ -28,14 +29,14 @@ class OrderViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     filterset_class = OrderFilter
     search_fields = ("user__email", "user__first_name", "user__last_name")
-    ordering_fields = ("created_at", "updated_at", "total_price", "status")
+    ordering_fields = ("created_at", "updated_at", "total_amount", "status")
     ordering = ("-created_at",)
 
     def get_queryset(self):
-        item_queryset = OrderItem.objects.select_related("product__category").order_by("-created_at")
+        item_queryset = OrderItem.objects.filter(is_deleted=False).order_by("-created_at")
         queryset = (
             Order.objects.select_related("user")
-            .prefetch_related(Prefetch("items", queryset=item_queryset))
+            .prefetch_related(Prefetch("items", queryset=item_queryset, to_attr="prefetched_active_items"))
             .annotate(active_item_count=Count("items", filter=Q(items__is_deleted=False), distinct=True))
             .order_by("-created_at")
         )
@@ -61,14 +62,14 @@ class OrderViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
         return self.paginated_response(self.paginator, serializer.data, "Orders retrieved successfully.")
 
     def retrieve(self, request, *args, **kwargs):
-        serializer = self.get_serializer(self.get_object())
+        serializer = self.get_serializer(self.get_object(), context=self.get_serializer_context())
         return self.success(data=serializer.data, message="Order retrieved successfully.")
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         order = serializer.save()
-        output = OrderDetailSerializer(self.get_queryset().get(id=order.id)).data
+        output = OrderDetailSerializer(self.get_queryset().get(id=order.id), context=self.get_serializer_context()).data
         return success_response("Order created successfully.", data=output, status_code=status.HTTP_201_CREATED)
 
     def update(self, request, *args, **kwargs):
@@ -98,8 +99,8 @@ class OrderViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
         serializer = self.get_serializer(order, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        output = OrderDetailSerializer(self.get_queryset().get(id=order.id)).data
-        return self.success(data=output, message="Order status updated successfully.")
+        output = OrderDetailSerializer(self.get_queryset().get(id=order.id), context=self.get_serializer_context()).data
+        return self.success(data=output, message="Order status updated successfully.", status_code=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"], permission_classes=[IsAuthenticated])
     def cancel(self, request, pk=None):
@@ -116,13 +117,24 @@ class OrderViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
                 status_code=status.HTTP_400_BAD_REQUEST if order.user_id == request.user.id else status.HTTP_403_FORBIDDEN,
             )
 
-        for item in order.items.filter(is_deleted=False).select_related("product"):
-            product = item.product
+        for item in order.items.filter(is_deleted=False):
+            product = item.product or self._get_product_for_refund(item.product_id)
+            if not product:
+                continue
             product.stock += item.quantity
             product.is_available = True
             product.save(update_fields=["stock", "is_available", "updated_at"])
 
         order.status = OrderStatus.CANCELLED
-        order.save(update_fields=["status", "updated_at"])
-        output = OrderDetailSerializer(self.get_queryset().get(id=order.id)).data
+        timeline = list(order.status_timeline or [])
+        timeline.append({"status": OrderStatus.CANCELLED, "timestamp": get_unix_timestamp()})
+        order.status_timeline = timeline
+        order.save(update_fields=["status", "status_timeline", "updated_at"])
+        output = OrderDetailSerializer(self.get_queryset().get(id=order.id), context=self.get_serializer_context()).data
         return self.success(data=output, message="Order cancelled successfully.")
+
+    @staticmethod
+    def _get_product_for_refund(product_id):
+        from products.models import Product
+
+        return Product.all_objects.filter(id=product_id).first()

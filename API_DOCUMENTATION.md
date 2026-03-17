@@ -339,7 +339,8 @@ Behavior:
 - Locks products with `select_for_update()` during creation.
 - Deducts product stock.
 - Sets `is_available` to `false` when stock reaches zero.
-- Calculates `total_price` server-side.
+- Calculates `total_amount` server-side.
+- Stores item-level order data inside `Order.items` as lean JSON using `product_id`, `quantity`, `price`, and timestamps.
 
 ### Order Filters
 
@@ -361,7 +362,7 @@ Search fields:
 Ordering fields:
 - `created_at`
 - `updated_at`
-- `total_price`
+- `total_amount`
 - `status`
 
 ### Status Updates
@@ -381,8 +382,8 @@ The project already applies the required optimization patterns:
 
 - Products: `select_related("category")`
 - Orders: `select_related("user")`
-- Orders: `prefetch_related(Prefetch("items", queryset=OrderItem.objects.select_related("product__category")))`
-- Orders list: `annotate(active_item_count=Count(...))` to avoid reverse count N+1 queries
+- Orders detail: batch-load related products and categories using the embedded order item `product_id` values
+- Orders list: derive `item_count` from embedded order items without extra joins
 
 These optimizations are implemented in [products/views.py](/Users/ztlab78/Desktop/KRA-KPI/Q4-2025-2026/product_and_order_management/products/views.py) and [orders/views.py](/Users/ztlab78/Desktop/KRA-KPI/Q4-2025-2026/product_and_order_management/orders/views.py).
 

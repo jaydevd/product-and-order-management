@@ -1,12 +1,14 @@
 import logging
 from decimal import Decimal
 
+from django.db.models import DecimalField, ExpressionWrapper, F, Sum
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.generics import GenericAPIView
 from rest_framework.permissions import IsAuthenticated
 
 from common.responses import error_response, success_response
+from common.views import ResponseEnvelopeMixin
 from shopping.models import CartItem, WishlistItem
 from shopping.serializers import (
     CartItemReadSerializer,
@@ -20,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 @extend_schema(tags=["Shopping"])
-class CartView(GenericAPIView):
+class CartView(ResponseEnvelopeMixin, GenericAPIView):
     """Manage the authenticated user's shopping cart."""
 
     permission_classes = [IsAuthenticated]
@@ -28,17 +30,21 @@ class CartView(GenericAPIView):
 
     def get_queryset(self):
         """Return the current user's cart items with product data preloaded."""
-        return CartItem.objects.select_related("product__category").filter(user=self.request.user)
+        return CartItem.objects.select_related("product__category").filter(user=self.request.user).order_by("-created_at")
 
     def get(self, request, *args, **kwargs):
-        """Return the user's cart items and the computed cart total."""
-        items = list(self.get_queryset())
-        serializer = CartItemReadSerializer(items, many=True)
-        total_amount = sum((item.product.price * item.quantity for item in items), start=Decimal("0.00"))
-        return success_response(
-            "Cart retrieved successfully.",
-            data={"items": serializer.data, "total_amount": total_amount},
+        """Return the user's paginated cart items and the full cart total."""
+        queryset = self.get_queryset()
+        page = self.paginate_queryset(queryset)
+        serializer = CartItemReadSerializer(page, many=True)
+        total_expression = ExpressionWrapper(
+            F("quantity") * F("product__price"),
+            output_field=DecimalField(max_digits=12, decimal_places=2),
         )
+        total_amount = queryset.aggregate(total_amount=Sum(total_expression))["total_amount"] or Decimal("0.00")
+        payload = self.paginator.get_paginated_payload(serializer.data)
+        payload["total_amount"] = total_amount
+        return success_response("Cart retrieved successfully.", data=payload)
 
     def post(self, request, *args, **kwargs):
         """Add an item to the cart or restore an existing soft-deleted cart entry."""
@@ -135,7 +141,7 @@ class CartItemDetailView(GenericAPIView):
 
 
 @extend_schema(tags=["Shopping"])
-class WishlistView(GenericAPIView):
+class WishlistView(ResponseEnvelopeMixin, GenericAPIView):
     """Manage the authenticated user's wishlist."""
 
     permission_classes = [IsAuthenticated]
@@ -143,12 +149,14 @@ class WishlistView(GenericAPIView):
 
     def get_queryset(self):
         """Return wishlist items scoped to the authenticated user."""
-        return WishlistItem.objects.select_related("product__category").filter(user=self.request.user)
+        return WishlistItem.objects.select_related("product__category").filter(user=self.request.user).order_by("-created_at")
 
     def get(self, request, *args, **kwargs):
-        """Return all wishlist items for the current user."""
-        serializer = WishlistItemReadSerializer(self.get_queryset(), many=True)
-        return success_response("Wishlist retrieved successfully.", data=serializer.data)
+        """Return the current user's paginated wishlist items."""
+        queryset = self.get_queryset()
+        page = self.paginate_queryset(queryset)
+        serializer = WishlistItemReadSerializer(page, many=True)
+        return self.paginated_response(self.paginator, serializer.data, "Wishlist retrieved successfully.")
 
     def post(self, request, *args, **kwargs):
         """Add a product to the wishlist or restore a soft-deleted wishlist row."""

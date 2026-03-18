@@ -378,10 +378,19 @@ Any transition to `cancelled` is rejected by the status serializer. Orders must 
 
 The project already applies the required optimization patterns:
 
-- Products: `select_related("category")`
-- Orders: `select_related("user")`
-- Orders detail: batch-load related products and categories using the embedded order item `product_id` values
-- Orders list: derive `item_count` from embedded order items without extra joins
+- Eager loading with `select_related(...)`:
+  - Products load `category`
+  - Orders load `user`
+  - Cart and wishlist items load `product__category`
+- Batched collection loading with `prefetch_related(Prefetch(...))` for active order items on the orders queryset
+- SQL-side aggregation with `annotate(Count(...))` to expose `item_count` without per-order count queries
+- Row locking with `select_for_update()` during order creation so stock validation and deduction happen safely under concurrency
+- Database indexes on common lookup/sort columns:
+  - Products: `category`, `is_available`, `created_at`
+  - Orders: `user`, `status`, `created_at`
+  - Shopping: `user`, `product`
+- Partial unique constraints on active cart and wishlist rows to avoid duplicate `(user, product)` records
+- Cache-backed product reads with versioned invalidation to reduce repeated list/detail query cost
 
 These optimizations are implemented in [products/views.py](/Users/ztlab78/Desktop/KRA-KPI/Q4-2025-2026/product_and_order_management/products/views.py) and [orders/views.py](/Users/ztlab78/Desktop/KRA-KPI/Q4-2025-2026/product_and_order_management/orders/views.py).
 
@@ -409,6 +418,10 @@ Paginated payload shape:
   }
 }
 ```
+
+Shopping list exceptions:
+- `GET /shopping/cart/` adds `total_amount` to the paginated payload, and that amount is computed across the full cart rather than only the current page.
+- `GET /shopping/wishlist/` uses the standard paginated payload shape without extra aggregate fields.
 
 ## Error Handling
 

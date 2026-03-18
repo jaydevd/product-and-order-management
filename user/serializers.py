@@ -1,15 +1,14 @@
-from django.conf import settings
 from django.contrib.auth import password_validation
 from django.contrib.auth.models import update_last_login
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.core.mail import send_mail
-from django.utils.encoding import force_bytes, force_str
-from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+from django.utils.encoding import force_str
+from django.utils.http import urlsafe_base64_decode
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from user.emailing import send_password_reset_email
 from user.models import Role, User
 
 
@@ -131,21 +130,7 @@ class ForgotPasswordSerializer(serializers.Serializer):
         if not user:
             return None
 
-        uid = urlsafe_base64_encode(force_bytes(user.pk))
-        token = password_reset_token_generator.make_token(user)
-        reset_url = f"{settings.PASSWORD_RESET_FRONTEND_URL}?uid={uid}&token={token}"
-
-        send_mail(
-            subject="Reset your password",
-            message=(
-                "Use the link below to reset your password:\n"
-                f"{reset_url}\n\n"
-                "If you did not request this, you can ignore this email."
-            ),
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[user.email],
-            fail_silently=False,
-        )
+        send_password_reset_email(user)
         return user
 
 

@@ -7,6 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from common.models import get_unix_timestamp
 from common.responses import error_response, success_response
 from common.views import ResponseEnvelopeMixin
+from orders.emailing import send_order_status_email
 from orders.filters import OrderFilter
 from orders.models import Order, OrderItem, OrderStatus
 from orders.serializers import (
@@ -134,6 +135,7 @@ class OrderViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
         timeline.append({"status": OrderStatus.CANCELLED, "timestamp": get_unix_timestamp()})
         order.status_timeline = timeline
         order.save(update_fields=["status", "status_timeline", "updated_at"])
+        send_order_status_email(order)
         output = OrderDetailSerializer(self.get_queryset().get(id=order.id), context=self.get_serializer_context()).data
         return self.success(data=output, message="Order cancelled successfully.")
 

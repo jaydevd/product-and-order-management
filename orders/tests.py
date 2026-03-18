@@ -1,6 +1,7 @@
 from decimal import Decimal
 from unittest.mock import patch
 
+from django.core import mail
 from rest_framework import status
 from rest_framework.test import APIRequestFactory, APITestCase
 
@@ -157,6 +158,37 @@ class OrderApiTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data["data"]["status"], OrderStatus.CONFIRMED)
         self.assertEqual(response.data["data"]["timeline"][-1]["status"], OrderStatus.CONFIRMED)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("Your order has been confirmed", mail.outbox[0].subject)
+        self.assertEqual(len(mail.outbox[0].alternatives), 1)
+        self.assertIn("Order confirmed", mail.outbox[0].alternatives[0][0])
+        self.assertIn("Phone", mail.outbox[0].alternatives[0][0])
+        self.assertIn("799.99", mail.outbox[0].alternatives[0][0])
+
+    def test_manager_can_mark_order_delivered_and_send_email(self):
+        self.order.status = OrderStatus.SHIPPED
+        self.order.status_timeline = [
+            {"status": OrderStatus.PENDING, "timestamp": 1773662442},
+            {"status": OrderStatus.CONFIRMED, "timestamp": 1773662450},
+            {"status": OrderStatus.SHIPPED, "timestamp": 1773662460},
+        ]
+        self.order.save(update_fields=["status", "status_timeline", "updated_at"])
+        self.client.force_authenticate(self.manager)
+
+        response = self.client.patch(
+            f"/orders/{self.order.id}/status/",
+            {"status": OrderStatus.DELIVERED},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["data"]["status"], OrderStatus.DELIVERED)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("Your order has been delivered", mail.outbox[0].subject)
+        html_body = mail.outbox[0].alternatives[0][0]
+        self.assertIn("Order delivered", html_body)
+        self.assertIn("March", html_body)
+        self.assertIn("Delivered", html_body)
 
     def test_manager_cannot_cancel_pending_order_from_status_endpoint(self):
         self.client.force_authenticate(self.manager)
@@ -199,6 +231,12 @@ class OrderApiTests(APITestCase):
         self.product.refresh_from_db()
         self.assertEqual(self.product.stock, 10)
         self.assertEqual(response.data["data"]["status"], OrderStatus.CANCELLED)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("Your order has been cancelled", mail.outbox[0].subject)
+        html_body = mail.outbox[0].alternatives[0][0]
+        self.assertIn("Order cancelled", html_body)
+        self.assertIn("Cancelled", html_body)
+        self.assertIn("Phone", html_body)
 
     def test_admin_can_soft_delete_order_and_items(self):
         self.client.force_authenticate(self.admin)

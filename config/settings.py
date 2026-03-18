@@ -23,6 +23,13 @@ def get_list_env(name: str, default: str = "") -> list[str]:
     return [item.strip() for item in raw_value.split(",") if item.strip()]
 
 
+def get_env_alias(*names: str, default=None):
+    for name in names:
+        value = os.getenv(name)
+        if value is not None and value != "":
+            return value
+    return default
+
 ENVIRONMENT = os.getenv("ENVIRONMENT", "development").strip().lower()
 DEBUG = get_bool_env("DEBUG", default=ENVIRONMENT != "production")
 SECRET_KEY = os.getenv("SECRET_KEY", "unsafe-development-secret-key")
@@ -164,17 +171,17 @@ SIMPLE_JWT = {
     "USER_ID_CLAIM": "user_id",
 }
 
-EMAIL_BACKEND = os.getenv(
+EMAIL_BACKEND = get_env_alias(
     "EMAIL_BACKEND",
-    "django.core.mail.backends.locmem.EmailBackend" if "test" in sys.argv else "django.core.mail.backends.smtp.EmailBackend",
+    default="django.core.mail.backends.locmem.EmailBackend" if "test" in sys.argv else "django.core.mail.backends.smtp.EmailBackend",
 )
-EMAIL_HOST = os.getenv("EMAIL_HOST", "localhost")
-EMAIL_PORT = int(os.getenv("EMAIL_PORT", "25"))
-EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
-EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
-EMAIL_USE_TLS = get_bool_env("EMAIL_USE_TLS", False)
-EMAIL_USE_SSL = get_bool_env("EMAIL_USE_SSL", False)
-DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "no-reply@example.com")
+EMAIL_HOST = get_env_alias("EMAIL_HOST", "SMTP_HOST", default="smtp-relay.brevo.com")
+EMAIL_PORT = int(get_env_alias("EMAIL_PORT", "SMTP_PORT", default="587"))
+EMAIL_HOST_USER = get_env_alias("EMAIL_HOST_USER", "SMTP_USERNAME", default="")
+EMAIL_HOST_PASSWORD = get_env_alias("EMAIL_HOST_PASSWORD", "SMTP_PASSWORD", default="")
+EMAIL_USE_TLS = get_bool_env("EMAIL_USE_TLS", get_bool_env("SMTP_USE_TLS", True))
+EMAIL_USE_SSL = get_bool_env("EMAIL_USE_SSL", get_bool_env("SMTP_USE_SSL", False))
+DEFAULT_FROM_EMAIL = get_env_alias("DEFAULT_FROM_EMAIL", default="no-reply@example.com")
 PASSWORD_RESET_FRONTEND_URL = os.getenv("PASSWORD_RESET_FRONTEND_URL", "http://localhost:3000/reset-password")
 
 SPECTACULAR_SETTINGS = {

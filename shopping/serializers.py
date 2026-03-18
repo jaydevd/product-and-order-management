@@ -8,6 +8,8 @@ from shopping.models import CartItem, WishlistItem
 
 
 class ShoppingProductSerializer(serializers.ModelSerializer):
+    """Serialize the product fields needed by cart and wishlist responses."""
+
     id = serializers.UUIDField(format="hex_verbose", read_only=True)
     unit_price = serializers.DecimalField(source="price", max_digits=10, decimal_places=2, read_only=True)
     category = ProductCategorySummarySerializer(read_only=True)
@@ -19,10 +21,13 @@ class ShoppingProductSerializer(serializers.ModelSerializer):
 
 
 class CartItemWriteSerializer(serializers.Serializer):
+    """Validate product and quantity input for cart mutations."""
+
     product_id = serializers.PrimaryKeyRelatedField(source="product", queryset=Product.objects.select_related("category").all())
     quantity = serializers.IntegerField(min_value=1)
 
     def validate(self, attrs):
+        """Ensure the selected product is purchasable and has enough stock."""
         product = attrs["product"]
         quantity = attrs["quantity"]
         if product.is_deleted or not product.is_available:
@@ -33,6 +38,8 @@ class CartItemWriteSerializer(serializers.Serializer):
 
 
 class CartItemReadSerializer(serializers.ModelSerializer):
+    """Serialize a cart line item together with embedded product data."""
+
     id = serializers.IntegerField(read_only=True)
     product = ShoppingProductSerializer(read_only=True)
     line_total = serializers.SerializerMethodField()
@@ -43,17 +50,22 @@ class CartItemReadSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_line_total(self, obj):
+        """Return the computed subtotal for this cart row."""
         return obj.product.price * obj.quantity
 
 
 class CartListSerializer(serializers.Serializer):
+    """Serialize a full cart payload containing line items and a total amount."""
+
     items = serializers.SerializerMethodField()
     total_amount = serializers.SerializerMethodField()
 
     def get_items(self, obj):
+        """Serialize each cart item included in the list payload."""
         return CartItemReadSerializer(obj, many=True).data
 
     def get_total_amount(self, obj):
+        """Compute the total amount for the current collection of cart items."""
         total = Decimal("0.00")
         for item in obj:
             total += item.product.price * item.quantity
@@ -61,15 +73,20 @@ class CartListSerializer(serializers.Serializer):
 
 
 class WishlistItemWriteSerializer(serializers.Serializer):
+    """Validate input for wishlist add and restore operations."""
+
     product_id = serializers.PrimaryKeyRelatedField(source="product", queryset=Product.objects.select_related("category").all())
 
     def validate_product(self, product):
+        """Reject deleted products so unavailable items cannot be wishlisted."""
         if product.is_deleted:
             raise serializers.ValidationError("Product is not available.")
         return product
 
 
 class WishlistItemReadSerializer(serializers.ModelSerializer):
+    """Serialize a wishlist entry and the embedded product summary."""
+
     id = serializers.IntegerField(read_only=True)
     product = ShoppingProductSerializer(read_only=True)
 

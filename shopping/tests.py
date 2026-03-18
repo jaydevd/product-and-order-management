@@ -26,6 +26,29 @@ class ShoppingApiTests(APITestCase):
             is_available=True,
         )
 
+    def create_product(self, suffix, *, price="100.00", stock=20):
+        return Product.objects.create(
+            name=f"Product {suffix}",
+            description=f"Description {suffix}",
+            price=Decimal(price),
+            category=self.category,
+            stock=stock,
+            is_available=True,
+        )
+
+    def assert_pagination_metadata(self, payload, *, page, page_size, total_items, total_pages, has_next, has_previous):
+        self.assertEqual(
+            payload["pagination"],
+            {
+                "page": page,
+                "page_size": page_size,
+                "total_items": total_items,
+                "total_pages": total_pages,
+                "has_next": has_next,
+                "has_previous": has_previous,
+            },
+        )
+
     def test_user_can_add_update_and_remove_cart_item(self):
         self.client.force_authenticate(self.user)
 
@@ -55,7 +78,41 @@ class ShoppingApiTests(APITestCase):
         response = self.client.get("/shopping/cart/")
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data["data"]["items"]), 0)
+        self.assertEqual(response.data["data"]["items"], [])
+        self.assertEqual(response.data["data"]["total_amount"], Decimal("0.00"))
+        self.assert_pagination_metadata(
+            response.data["data"],
+            page=1,
+            page_size=10,
+            total_items=0,
+            total_pages=1,
+            has_next=False,
+            has_previous=False,
+        )
+
+    def test_cart_list_is_paginated_and_total_amount_covers_full_cart(self):
+        self.client.force_authenticate(self.user)
+        expected_total = Decimal("0.00")
+
+        for index in range(12):
+            product = self.create_product(index, price=f"{index + 1}.00")
+            CartItem.objects.create(user=self.user, product=product, quantity=index + 1)
+            expected_total += Decimal(index + 1) * Decimal(index + 1)
+
+        response = self.client.get("/shopping/cart/?page=2&page_size=5")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data["data"]["items"]), 5)
+        self.assertEqual(response.data["data"]["total_amount"], expected_total)
+        self.assert_pagination_metadata(
+            response.data["data"],
+            page=2,
+            page_size=5,
+            total_items=12,
+            total_pages=3,
+            has_next=True,
+            has_previous=True,
+        )
 
     def test_user_can_add_and_remove_wishlist_item(self):
         self.client.force_authenticate(self.user)
@@ -84,3 +141,42 @@ class ShoppingApiTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(WishlistItem.objects.filter(user=self.user, product=self.product).count(), 1)
 
+    def test_empty_wishlist_returns_paginated_payload(self):
+        self.client.force_authenticate(self.user)
+
+        response = self.client.get("/shopping/wishlist/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["data"]["items"], [])
+        self.assert_pagination_metadata(
+            response.data["data"],
+            page=1,
+            page_size=10,
+            total_items=0,
+            total_pages=1,
+            has_next=False,
+            has_previous=False,
+        )
+
+    def test_wishlist_list_is_paginated_and_user_scoped(self):
+        self.client.force_authenticate(self.user)
+        other_product = self.create_product("other")
+        WishlistItem.objects.create(user=self.other_user, product=other_product)
+
+        for index in range(11):
+            WishlistItem.objects.create(user=self.user, product=self.create_product(f"wish-{index}", price="25.00"))
+
+        response = self.client.get("/shopping/wishlist/?page=2&page_size=4")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data["data"]["items"]), 4)
+        self.assertTrue(all(item["product"]["name"].startswith("Product wish-") for item in response.data["data"]["items"]))
+        self.assert_pagination_metadata(
+            response.data["data"],
+            page=2,
+            page_size=4,
+            total_items=11,
+            total_pages=3,
+            has_next=True,
+            has_previous=True,
+        )

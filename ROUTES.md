@@ -116,6 +116,14 @@ Order detail notes:
 | `/shopping/wishlist/` | `POST` | Yes | Authenticated user |
 | `/shopping/wishlist/<uuid:product_id>/` | `DELETE` | Yes | Authenticated user |
 
+Shopping list query params:
+- `page`
+- `page_size`
+
+Shopping list notes:
+- `GET /shopping/cart/` returns paginated `items` plus `pagination` metadata and full-cart `total_amount`
+- `GET /shopping/wishlist/` returns paginated `items` plus `pagination` metadata
+
 ## Documentation and Admin
 
 | Endpoint | Method | Notes |

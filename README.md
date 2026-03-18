@@ -151,12 +151,32 @@ Available services:
 - `POST /shopping/wishlist/`
 - `DELETE /shopping/wishlist/<uuid:product_id>/`
 
+Shopping list query params:
+- `page`
+- `page_size`
+
+Shopping list response notes:
+- `GET /shopping/cart/` returns paginated `items`, `pagination`, and full-cart `total_amount`
+- `GET /shopping/wishlist/` returns paginated `items` and `pagination`
+
 ## Query Optimization
 
-- Product queries use `select_related("category")`.
-- Order queries use `select_related("user")`.
-- Order detail responses batch-load related products and categories from the embedded order item `product_id` values.
-- Order list responses derive item counts from embedded order items.
+- `select_related(...)` is used to eager-load single-value relationships and avoid N+1 queries:
+  - Products load `category`
+  - Orders load `user`
+  - Cart and wishlist items load `product__category`
+- `prefetch_related(Prefetch(...))` is used on order list/detail queries to batch-load active `OrderItem` rows once and reuse them during serialization.
+- `annotate(Count(...))` is used on the orders queryset to compute `item_count` in SQL instead of issuing per-order count queries.
+- `select_for_update()` is used during order creation to lock product rows while stock is checked and decremented, preventing race conditions and overselling.
+- Database indexes back the most common filters and sort paths:
+  - Products: `category`, `is_available`, `created_at`
+  - Orders: `user`, `status`, `created_at`
+  - Shopping: `user`, `product`
+- Partial unique constraints on cart and wishlist rows prevent duplicate active records per `(user, product)` pair, which keeps lookup/update paths simple and efficient.
+- Product read endpoints are cache-backed:
+  - List responses are cached for 300 seconds
+  - Detail responses are cached for 600 seconds
+  - Cache invalidation uses versioned keys so write operations can invalidate cached catalog responses without scanning keys
 
 ## Caching
 

@@ -4,6 +4,7 @@ from django.db import transaction
 from rest_framework import serializers
 
 from common.models import get_unix_timestamp
+from orders.emailing import send_order_status_email
 from orders.models import Order, OrderItem, OrderStatus
 from products.models import Product
 from user.models import Role
@@ -215,4 +216,6 @@ class OrderStatusUpdateSerializer(serializers.ModelSerializer):
             instance.status_timeline = timeline
         instance.status = new_status
         instance.save(update_fields=["status", "status_timeline", "updated_at"])
+        if new_status in {OrderStatus.CONFIRMED, OrderStatus.DELIVERED}:
+            send_order_status_email(instance)
         return instance

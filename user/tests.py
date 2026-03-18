@@ -170,9 +170,13 @@ class UserApiTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(mail.outbox), 1)
-        self.assertIn("uid=", mail.outbox[0].body)
-        self.assertIn("token=", mail.outbox[0].body)
-        self.assertIn("http://localhost:3000/reset-password", mail.outbox[0].body)
+        self.assertIn("Reset Password", mail.outbox[0].body)
+        self.assertNotIn("http://localhost:3000/reset-password", mail.outbox[0].body)
+        self.assertEqual(len(mail.outbox[0].alternatives), 1)
+        html_body = mail.outbox[0].alternatives[0][0]
+        self.assertIn("http://localhost:3000/reset-password?uid=", html_body)
+        self.assertIn("Reset Password", html_body)
+        self.assertIn("Account Security", html_body)
 
     def test_forgot_password_returns_generic_success_for_unknown_email(self):
         response = self.client.post(

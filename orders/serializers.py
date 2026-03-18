@@ -199,8 +199,8 @@ class OrderStatusUpdateSerializer(serializers.ModelSerializer):
     @staticmethod
     def is_valid_transition(current_status, next_status):
         transitions = {
-            OrderStatus.PENDING: {OrderStatus.CONFIRMED, OrderStatus.CANCELLED},
-            OrderStatus.CONFIRMED: {OrderStatus.SHIPPED, OrderStatus.CANCELLED},
+            OrderStatus.PENDING: {OrderStatus.CONFIRMED},
+            OrderStatus.CONFIRMED: {OrderStatus.SHIPPED},
             OrderStatus.SHIPPED: {OrderStatus.DELIVERED},
             OrderStatus.DELIVERED: set(),
             OrderStatus.CANCELLED: set(),

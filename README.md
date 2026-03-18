@@ -139,8 +139,8 @@ Available services:
 - `POST /orders/`
 - `GET /orders/<uuid:pk>/`
 - `DELETE /orders/<uuid:pk>/`
-- `PATCH /orders/<uuid:pk>/status/`
-- `POST /orders/<uuid:pk>/cancel/`
+- `PATCH /orders/<uuid:pk>/status/` for lifecycle updates (`pending -> confirmed -> shipped -> delivered`)
+- `POST /orders/<uuid:pk>/cancel/` as the only way to cancel an order
 
 ### Shopping
 - `GET /shopping/cart/`

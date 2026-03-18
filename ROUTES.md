@@ -94,10 +94,10 @@ Status values:
 
 Allowed status transitions:
 - `pending -> confirmed`
-- `pending -> cancelled`
 - `confirmed -> shipped`
-- `confirmed -> cancelled`
 - `shipped -> delivered`
+
+Use `/orders/<uuid:pk>/cancel/` to cancel an order. `cancelled` is not allowed via `/orders/<uuid:pk>/status/`.
 
 Order detail notes:
 - detail/create/status responses include embedded `items` plus `timeline`

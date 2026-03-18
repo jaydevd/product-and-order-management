@@ -90,6 +90,7 @@ class LogoutView(ResponseEnvelopeMixin, GenericAPIView):
 @extend_schema_view(
     get=extend_schema(tags=["Users"]),
     patch=extend_schema(tags=["Users"]),
+    put=extend_schema(tags=["Users"], exclude=True)
 )
 class ProfileView(ResponseEnvelopeMixin, RetrieveUpdateAPIView):
     permission_classes = [IsAuthenticated]

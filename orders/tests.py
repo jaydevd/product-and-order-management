@@ -1,9 +1,11 @@
 from decimal import Decimal
+from unittest.mock import patch
 
 from rest_framework import status
-from rest_framework.test import APITestCase
+from rest_framework.test import APIRequestFactory, APITestCase
 
 from orders.models import Order, OrderItem, OrderStatus
+from orders.serializers import OrderCreateSerializer
 from products.models import Product, ProductCategory
 from user.models import Role, User
 
@@ -156,6 +158,36 @@ class OrderApiTests(APITestCase):
         self.assertEqual(response.data["data"]["status"], OrderStatus.CONFIRMED)
         self.assertEqual(response.data["data"]["timeline"][-1]["status"], OrderStatus.CONFIRMED)
 
+    def test_manager_cannot_cancel_pending_order_from_status_endpoint(self):
+        self.client.force_authenticate(self.manager)
+
+        response = self.client.patch(
+            f"/orders/{self.order.id}/status/",
+            {"status": OrderStatus.CANCELLED},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("status", response.data["errors"])
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, OrderStatus.PENDING)
+
+    def test_manager_cannot_cancel_confirmed_order_from_status_endpoint(self):
+        self.order.status = OrderStatus.CONFIRMED
+        self.order.save(update_fields=["status", "updated_at"])
+        self.client.force_authenticate(self.manager)
+
+        response = self.client.patch(
+            f"/orders/{self.order.id}/status/",
+            {"status": OrderStatus.CANCELLED},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("status", response.data["errors"])
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, OrderStatus.CONFIRMED)
+
     def test_user_can_cancel_own_order_and_stock_is_refunded(self):
         self.client.force_authenticate(self.user)
         self.product.stock = 9
@@ -178,8 +210,8 @@ class OrderApiTests(APITestCase):
         self.assertTrue(self.order.is_deleted)
         self.assertTrue(OrderItem.all_objects.filter(order=self.order, is_deleted=True).exists())
 
-    def test_invalid_status_transition_returns_error_envelope(self):
-        self.order.status = OrderStatus.DELIVERED
+    def test_cancelled_status_is_rejected_from_status_endpoint(self):
+        self.order.status = OrderStatus.SHIPPED
         self.order.save(update_fields=["status", "updated_at"])
         self.client.force_authenticate(self.manager)
 
@@ -191,6 +223,8 @@ class OrderApiTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("status", response.data["errors"])
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, OrderStatus.SHIPPED)
 
 
 class OrderModelTests(APITestCase):
@@ -231,3 +265,32 @@ class OrderModelTests(APITestCase):
         self.assertEqual(Order.objects.filter(id=order.id).count(), 0)
         self.assertEqual(OrderItem.objects.filter(id=item.id).count(), 0)
         self.assertEqual(item.product_name, "Model Product")
+
+
+class OrderSerializerTests(APITestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.user = User.objects.create_user(email="serializer@example.com", password="SerializerPass123!", role=Role.USER)
+        self.category = ProductCategory.objects.create(name="Serializer Category", description="Serializer")
+        self.product = Product.objects.create(
+            name="Serializer Product",
+            description="Serializer Product",
+            price=Decimal("49.99"),
+            category=self.category,
+            stock=5,
+            is_available=True,
+        )
+
+    def test_order_create_serializer_raises_unexpected_persistence_errors(self):
+        request = self.factory.post("/orders/", {}, format="json")
+        request.user = self.user
+        serializer = OrderCreateSerializer(
+            data={"items": [{"product": str(self.product.id), "quantity": 1}]},
+            context={"request": request},
+        )
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+
+        with patch("orders.serializers.OrderItem.objects.create", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                serializer.save()

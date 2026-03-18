@@ -24,6 +24,10 @@ from user.models import Role
     retrieve=extend_schema(tags=["Orders"]),
     create=extend_schema(tags=["Orders"]),
     destroy=extend_schema(tags=["Orders"]),
+    update=extend_schema(exclude=True),
+    partial_update=extend_schema(tags=["Orders"]),
+    status=extend_schema(tags=["Orders"]),
+    cancel=extend_schema(tags=["Orders"]),
 )
 class OrderViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]

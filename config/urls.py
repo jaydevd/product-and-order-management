@@ -8,7 +8,6 @@ from user.views import (
     ForgotPasswordView,
     LoginView,
     LogoutView,
-    ProfileView,
     RegisterView,
     ResetPasswordView,
 )
@@ -25,7 +24,6 @@ urlpatterns = [
     path("user/auth/change-password/", ChangePasswordView.as_view(), name="user-change-password"),
     path("user/auth/forgot-password/", ForgotPasswordView.as_view(), name="user-forgot-password"),
     path("user/auth/reset-password/", ResetPasswordView.as_view(), name="user-reset-password"),
-    path("user/auth/profile/", ProfileView.as_view(), name="user-profile"),
     path("user/", include("user.urls")),
     path("products/", include("products.urls")),
     path("orders/", include("orders.urls")),

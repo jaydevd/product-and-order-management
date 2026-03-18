@@ -369,12 +369,10 @@ Ordering fields:
 
 Allowed transitions:
 - `pending -> confirmed`
-- `pending -> cancelled`
 - `confirmed -> shipped`
-- `confirmed -> cancelled`
 - `shipped -> delivered`
 
-`shipped -> cancelled`, `delivered -> anything`, and `cancelled -> anything` are rejected by serializer validation.
+Any transition to `cancelled` is rejected by the status serializer. Orders must be cancelled through `POST /orders/<uuid:pk>/cancel/`.
 
 ## Query Optimization
 
@@ -579,12 +577,14 @@ Content-Type: application/json
 
 **Valid Status Transitions:**
 ```
-pending -> confirmed, cancelled
-confirmed -> shipped, cancelled
-shipped -> delivered, cancelled
+pending -> confirmed
+confirmed -> shipped
+shipped -> delivered
 delivered -> (no transitions)
 cancelled -> (no transitions)
 ```
+
+`cancelled` cannot be set from the status update endpoint. Use `POST /api/orders/{id}/cancel/` to cancel an order.
 
 #### Cancel Order
 ```bash

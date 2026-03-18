@@ -21,6 +21,7 @@ from user.models import Role
     list=extend_schema(tags=["Products"]),
     retrieve=extend_schema(tags=["Products"]),
     create=extend_schema(tags=["Products"]),
+    update=extend_schema(tags=["Products"]),
     partial_update=extend_schema(tags=["Products"]),
     destroy=extend_schema(tags=["Products"]),
 )
@@ -78,6 +79,7 @@ class ProductCategoryViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
     list=extend_schema(tags=["Products"]),
     retrieve=extend_schema(tags=["Products"]),
     create=extend_schema(tags=["Products"]),
+    update=extend_schema(tags=["Products"]),
     partial_update=extend_schema(tags=["Products"]),
     destroy=extend_schema(tags=["Products"]),
 )

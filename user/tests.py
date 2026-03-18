@@ -5,6 +5,7 @@ from django.utils.http import urlsafe_base64_encode
 from rest_framework import status
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
+from unittest.mock import patch
 
 from user.models import Role, User
 
@@ -192,6 +193,20 @@ class UserApiTests(APITestCase):
         )
         self.assertEqual(len(mail.outbox), 0)
 
+    def test_forgot_password_logs_and_returns_global_500_on_email_failure(self):
+        with patch("user.serializers.send_password_reset_email", side_effect=RuntimeError("SMTP unavailable")):
+            with self.assertLogs("user", level="ERROR") as captured_logs:
+                response = self.client.post(
+                    "/user/auth/forgot-password/",
+                    {"email": self.user.email},
+                    format="json",
+                )
+
+        self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.assertEqual(response.data["message"], "An unexpected error occurred.")
+        self.assertEqual(response.data["errors"]["detail"], "Internal server error.")
+        self.assertTrue(any("Password reset email failed." in message for message in captured_logs.output))
+
     def test_reset_password(self):
         token_generator = PasswordResetTokenGenerator()
         uid = urlsafe_base64_encode(force_bytes(self.user.pk))
@@ -328,6 +343,19 @@ class UserApiTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["message"], "Logout successful.")
+
+    def test_logout_logs_and_returns_global_500_when_blacklist_fails(self):
+        self.client.force_authenticate(self.user)
+        refresh = str(RefreshToken.for_user(self.user))
+
+        with patch("user.serializers.RefreshToken.blacklist", side_effect=RuntimeError("Blacklist store unavailable")):
+            with self.assertLogs("user", level="ERROR") as captured_logs:
+                response = self.client.post("/user/auth/logout/", {"refresh": refresh}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.assertEqual(response.data["message"], "An unexpected error occurred.")
+        self.assertEqual(response.data["errors"]["detail"], "Internal server error.")
+        self.assertTrue(any("Refresh token blacklist failed." in message for message in captured_logs.output))
 
     def test_admin_can_list_and_soft_delete_users(self):
         self.client.force_authenticate(self.admin)

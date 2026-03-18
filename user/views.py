@@ -28,11 +28,14 @@ from user.serializers import (
     responses={201: OpenApiResponse(response=RegisterSerializer)},
 )
 class RegisterView(ResponseEnvelopeMixin, CreateAPIView):
+    """Create a new user account with the public registration workflow."""
+
     serializer_class = RegisterSerializer
     permission_classes = [AllowAny]
     create_message = "User registered successfully."
 
     def create(self, request, *args, **kwargs):
+        """Validate registration input and return the created user summary."""
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
@@ -49,10 +52,13 @@ class RegisterView(ResponseEnvelopeMixin, CreateAPIView):
     responses={200: OpenApiResponse(description="JWT tokens issued successfully.")},
 )
 class LoginView(TokenObtainPairView):
+    """Issue JWT access and refresh tokens for a valid user."""
+
     permission_classes = [AllowAny]
     serializer_class = CustomTokenObtainPairSerializer
 
     def post(self, request, *args, **kwargs):
+        """Wrap the JWT token response in the project response envelope."""
         response = super().post(request, *args, **kwargs)
         return success_response(
             "Login successful.",
@@ -63,10 +69,13 @@ class LoginView(TokenObtainPairView):
 
 @extend_schema(tags=["Authentication"])
 class CustomTokenRefreshView(TokenRefreshView):
+    """Refresh an access token using a valid refresh token."""
+
     permission_classes = [AllowAny]
     serializer_class = CustomTokenRefreshSerializer
 
     def post(self, request, *args, **kwargs):
+        """Return refreshed tokens in the standard response envelope."""
         response = super().post(request, *args, **kwargs)
         return success_response(
             "Token refreshed successfully.",
@@ -77,10 +86,13 @@ class CustomTokenRefreshView(TokenRefreshView):
 
 @extend_schema(tags=["Authentication"])
 class LogoutView(ResponseEnvelopeMixin, GenericAPIView):
+    """Blacklist a refresh token so the current session can no longer be reused."""
+
     permission_classes = [IsAuthenticated]
     serializer_class = LogoutSerializer
 
     def post(self, request, *args, **kwargs):
+        """Invalidate the supplied refresh token for the authenticated user."""
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -93,25 +105,31 @@ class LogoutView(ResponseEnvelopeMixin, GenericAPIView):
     put=extend_schema(tags=["Users"], exclude=True)
 )
 class ProfileView(ResponseEnvelopeMixin, RetrieveUpdateAPIView):
+    """Retrieve or update the authenticated user's own profile."""
+
     permission_classes = [IsAuthenticated]
     serializer_class = ProfileSerializer
     retrieve_message = "Profile retrieved successfully."
     update_message = "Profile updated successfully."
 
     def get_object(self):
+        """Always scope profile operations to the authenticated user."""
         return self.request.user
 
     def retrieve(self, request, *args, **kwargs):
+        """Return the authenticated user's profile details."""
         serializer = self.get_serializer(self.get_object())
         return self.success(data=serializer.data, message=self.retrieve_message)
 
     def partial_update(self, request, *args, **kwargs):
+        """Apply a partial profile update for the authenticated user."""
         serializer = self.get_serializer(self.get_object(), data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return self.success(data=serializer.data, message=self.update_message)
 
     def update(self, request, *args, **kwargs):
+        """Replace profile fields that are allowed to be updated by the user."""
         serializer = self.get_serializer(self.get_object(), data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -120,10 +138,13 @@ class ProfileView(ResponseEnvelopeMixin, RetrieveUpdateAPIView):
 
 @extend_schema(tags=["Authentication"])
 class ChangePasswordView(ResponseEnvelopeMixin, GenericAPIView):
+    """Allow an authenticated user to change their password."""
+
     permission_classes = [IsAuthenticated]
     serializer_class = ChangePasswordSerializer
 
     def post(self, request, *args, **kwargs):
+        """Validate the password change request and persist the new password."""
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -132,10 +153,13 @@ class ChangePasswordView(ResponseEnvelopeMixin, GenericAPIView):
 
 @extend_schema(tags=["Authentication"])
 class ForgotPasswordView(ResponseEnvelopeMixin, GenericAPIView):
+    """Trigger the password reset email workflow for an existing account."""
+
     permission_classes = [AllowAny]
     serializer_class = ForgotPasswordSerializer
 
     def post(self, request, *args, **kwargs):
+        """Accept an email address and trigger the reset flow when the user exists."""
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -147,10 +171,13 @@ class ForgotPasswordView(ResponseEnvelopeMixin, GenericAPIView):
 
 @extend_schema(tags=["Authentication"])
 class ResetPasswordView(ResponseEnvelopeMixin, GenericAPIView):
+    """Complete a password reset using a reset token and new password."""
+
     permission_classes = [AllowAny]
     serializer_class = ResetPasswordSerializer
 
     def post(self, request, *args, **kwargs):
+        """Validate the reset token and save the new password."""
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -171,6 +198,8 @@ class UserViewSet(
     mixins.DestroyModelMixin,
     viewsets.GenericViewSet,
 ):
+    """Administrative user management endpoints for listing and updating users."""
+
     permission_classes = [IsAuthenticated, IsAdmin]
     serializer_class = AdminUserUpdateSerializer
     lookup_field = "id"
@@ -181,6 +210,7 @@ class UserViewSet(
     delete_message = "User deleted successfully."
 
     def get_queryset(self):
+        """Return the user queryset filtered by optional admin query parameters."""
         queryset = User.objects.all().order_by("-created_at")
         role = self.request.query_params.get("role")
         is_active = self.request.query_params.get("is_active")
@@ -195,17 +225,20 @@ class UserViewSet(
         return queryset
 
     def list(self, request, *args, **kwargs):
+        """Return a paginated list of users for admins."""
         queryset = self.filter_queryset(self.get_queryset())
         page = self.paginate_queryset(queryset)
         serializer = self.get_serializer(page, many=True)
         return self.paginated_response(self.paginator, serializer.data, self.list_message)
 
     def retrieve(self, request, *args, **kwargs):
+        """Return a single user record for the requested user id."""
         user = get_object_or_404(User.objects.all(), id=kwargs["user_id"])
         serializer = self.get_serializer(user)
         return self.success(data=serializer.data, message=self.retrieve_message)
 
     def partial_update(self, request, *args, **kwargs):
+        """Apply a partial administrative update to the selected user."""
         user = get_object_or_404(User.objects.all(), id=kwargs["user_id"])
         serializer = self.get_serializer(user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
@@ -213,6 +246,7 @@ class UserViewSet(
         return self.success(data=serializer.data, message=self.update_message)
 
     def destroy(self, request, *args, **kwargs):
+        """Soft delete a user account and deactivate access."""
         user = get_object_or_404(User.objects.all(), id=kwargs["user_id"])
         user.is_active = False
         user.soft_delete()

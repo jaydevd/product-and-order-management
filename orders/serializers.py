@@ -1,3 +1,4 @@
+import logging
 from decimal import Decimal
 
 from django.db import transaction
@@ -10,17 +11,26 @@ from products.models import Product
 from user.models import Role
 
 
+logger = logging.getLogger(__name__)
+
+
 class OrderItemCreateSerializer(serializers.Serializer):
+    """Validate a single order item request made during order creation."""
+
     product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.select_related("category").all())
     quantity = serializers.IntegerField(min_value=1)
 
 
 class OrderItemSnapshotCategorySerializer(serializers.Serializer):
+    """Serialize the category snapshot stored on an order item."""
+
     id = serializers.UUIDField(format="hex_verbose", allow_null=True)
     name = serializers.CharField()
 
 
 class OrderItemSnapshotProductSerializer(serializers.Serializer):
+    """Serialize the product snapshot returned for each historical order item."""
+
     id = serializers.UUIDField(format="hex_verbose", allow_null=True)
     name = serializers.CharField()
     description = serializers.CharField()
@@ -29,6 +39,8 @@ class OrderItemSnapshotProductSerializer(serializers.Serializer):
 
 
 class OrderItemReadSerializer(serializers.ModelSerializer):
+    """Render an order item using stored product snapshot fields."""
+
     id = serializers.UUIDField(format="hex_verbose", read_only=True)
     product = serializers.SerializerMethodField()
 
@@ -38,6 +50,7 @@ class OrderItemReadSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_product(self, obj):
+        """Return the denormalized product snapshot captured at checkout time."""
         return {
             "id": str(obj.product_id) if obj.product_id else None,
             "name": obj.product_name,
@@ -51,6 +64,8 @@ class OrderItemReadSerializer(serializers.ModelSerializer):
 
 
 class OrderListSerializer(serializers.ModelSerializer):
+    """Serialize the compact order representation used by list responses."""
+
     id = serializers.UUIDField(format="hex_verbose", read_only=True)
     user_id = serializers.UUIDField(source="user.id", format="hex_verbose", read_only=True)
     user_email = serializers.EmailField(source="user.email", read_only=True)
@@ -71,12 +86,15 @@ class OrderListSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_item_count(self, obj):
+        """Return the active item count, using annotations when they are available."""
         if hasattr(obj, "active_item_count"):
             return obj.active_item_count
         return obj.items.filter(is_deleted=False).count()
 
 
 class OrderDetailSerializer(serializers.ModelSerializer):
+    """Serialize the full order detail response with items and timeline."""
+
     id = serializers.UUIDField(format="hex_verbose", read_only=True)
     user_id = serializers.UUIDField(source="user.id", format="hex_verbose", read_only=True)
     user_email = serializers.EmailField(source="user.email", read_only=True)
@@ -99,12 +117,14 @@ class OrderDetailSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_items(self, obj):
+        """Return active order items, preferring prefetch data when present."""
         items = getattr(obj, "prefetched_active_items", None)
         if items is None:
             items = obj.items.filter(is_deleted=False).order_by("-created_at")
         return OrderItemReadSerializer(items, many=True).data
 
     def get_timeline(self, obj):
+        """Hide delivered timeline entries from end users until delivery is complete."""
         request = self.context.get("request")
         if not request:
             return obj.status_timeline
@@ -116,9 +136,12 @@ class OrderDetailSerializer(serializers.ModelSerializer):
 
 
 class OrderCreateSerializer(serializers.Serializer):
+    """Validate checkout payloads and create orders with immutable item snapshots."""
+
     items = OrderItemCreateSerializer(many=True)
 
     def validate_items(self, value):
+        """Ensure each submitted product is unique, available, and sufficiently stocked."""
         if not value:
             raise serializers.ValidationError("At least one order item is required.")
 
@@ -138,58 +161,72 @@ class OrderCreateSerializer(serializers.Serializer):
         return value
 
     def create(self, validated_data):
+        """Create an order, reserve stock, and persist item snapshot fields atomically."""
         items = validated_data["items"]
         user = self.context["request"].user
 
-        with transaction.atomic():
-            timestamp = get_unix_timestamp()
-            order = Order.objects.create(
-                user=user,
-                status=OrderStatus.PENDING,
-                total_amount=Decimal("0.01"),
-                status_timeline=[{"status": OrderStatus.PENDING, "timestamp": timestamp}],
-            )
-
-            total_amount = Decimal("0.00")
-            for item in items:
-                product = Product.objects.select_for_update().select_related("category").get(id=item["product"].id)
-                quantity = item["quantity"]
-                if product.is_deleted or not product.is_available:
-                    raise serializers.ValidationError(f"Product '{product.name}' is not available.")
-                if product.stock < quantity:
-                    raise serializers.ValidationError(
-                        f"Insufficient stock for '{product.name}'. Available: {product.stock}, requested: {quantity}."
-                    )
-
-                product.stock -= quantity
-                if product.stock == 0:
-                    product.is_available = False
-                product.save(update_fields=["stock", "is_available", "updated_at"])
-
-                OrderItem.objects.create(
-                    order=order,
-                    product=product,
-                    quantity=quantity,
-                    price=product.price,
-                    product_name=product.name,
-                    product_description=product.description,
-                    product_unit_price=product.price,
-                    product_category_id=product.category_id,
-                    product_category_name=product.category.name,
+        try:
+            with transaction.atomic():
+                timestamp = get_unix_timestamp()
+                order = Order.objects.create(
+                    user=user,
+                    status=OrderStatus.PENDING,
+                    total_amount=Decimal("0.01"),
+                    status_timeline=[{"status": OrderStatus.PENDING, "timestamp": timestamp}],
                 )
-                total_amount += product.price * quantity
 
-            order.total_amount = total_amount
-            order.save(update_fields=["total_amount", "updated_at"])
-            return order
+                total_amount = Decimal("0.00")
+                for item in items:
+                    product = Product.objects.select_for_update().select_related("category").get(id=item["product"].id)
+                    quantity = item["quantity"]
+                    if product.is_deleted or not product.is_available:
+                        raise serializers.ValidationError(f"Product '{product.name}' is not available.")
+                    if product.stock < quantity:
+                        raise serializers.ValidationError(
+                            f"Insufficient stock for '{product.name}'. Available: {product.stock}, requested: {quantity}."
+                        )
+
+                    # Stock is decremented inside the transaction so checkout cannot oversell.
+                    product.stock -= quantity
+                    if product.stock == 0:
+                        product.is_available = False
+                    product.save(update_fields=["stock", "is_available", "updated_at"])
+
+                    OrderItem.objects.create(
+                        order=order,
+                        product=product,
+                        quantity=quantity,
+                        price=product.price,
+                        product_name=product.name,
+                        product_description=product.description,
+                        product_unit_price=product.price,
+                        product_category_id=product.category_id,
+                        product_category_name=product.category.name,
+                    )
+                    total_amount += product.price * quantity
+
+                order.total_amount = total_amount
+                order.save(update_fields=["total_amount", "updated_at"])
+                return order
+        except serializers.ValidationError:
+            raise
+        except Exception:
+            logger.exception(
+                "Order creation failed.",
+                extra={"serializer": "OrderCreateSerializer", "user_id": str(user.id)},
+            )
+            raise
 
 
 class OrderStatusUpdateSerializer(serializers.ModelSerializer):
+    """Validate and apply supported order status transitions."""
+
     class Meta:
         model = Order
         fields = ("status",)
 
     def validate_status(self, value):
+        """Reject status changes that violate the allowed transition graph."""
         order = self.instance
         if not self.is_valid_transition(order.status, value):
             raise serializers.ValidationError(
@@ -199,6 +236,7 @@ class OrderStatusUpdateSerializer(serializers.ModelSerializer):
 
     @staticmethod
     def is_valid_transition(current_status, next_status):
+        """Define the allowed forward-only order status transitions."""
         transitions = {
             OrderStatus.PENDING: {OrderStatus.CONFIRMED},
             OrderStatus.CONFIRMED: {OrderStatus.SHIPPED},
@@ -209,13 +247,25 @@ class OrderStatusUpdateSerializer(serializers.ModelSerializer):
         return next_status in transitions.get(current_status, set())
 
     def update(self, instance, validated_data):
+        """Persist the new status, extend the timeline, and send notifications when needed."""
         new_status = validated_data["status"]
-        if instance.status != new_status:
-            timeline = list(instance.status_timeline or [])
-            timeline.append({"status": new_status, "timestamp": get_unix_timestamp()})
-            instance.status_timeline = timeline
-        instance.status = new_status
-        instance.save(update_fields=["status", "status_timeline", "updated_at"])
-        if new_status in {OrderStatus.CONFIRMED, OrderStatus.DELIVERED}:
-            send_order_status_email(instance)
+        try:
+            if instance.status != new_status:
+                timeline = list(instance.status_timeline or [])
+                timeline.append({"status": new_status, "timestamp": get_unix_timestamp()})
+                instance.status_timeline = timeline
+            instance.status = new_status
+            instance.save(update_fields=["status", "status_timeline", "updated_at"])
+            if new_status in {OrderStatus.CONFIRMED, OrderStatus.DELIVERED}:
+                send_order_status_email(instance)
+        except Exception:
+            logger.exception(
+                "Order status update failed.",
+                extra={
+                    "serializer": "OrderStatusUpdateSerializer",
+                    "order_id": str(instance.id),
+                    "new_status": new_status,
+                },
+            )
+            raise
         return instance

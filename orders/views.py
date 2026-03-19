@@ -11,6 +11,13 @@ from rest_framework.permissions import IsAuthenticated
 
 from common.models import get_unix_timestamp
 from common.responses import error_response, success_response
+from common.swagger import (
+    build_error_envelope_serializer,
+    build_paginated_success_envelope_serializer,
+    build_success_envelope_serializer,
+    openapi_example,
+    response_with_examples,
+)
 from common.views import ResponseEnvelopeMixin
 from orders.emailing import send_order_status_email
 from orders.filters import OrderFilter
@@ -26,6 +33,134 @@ from user.models import Role
 
 
 logger = logging.getLogger(__name__)
+
+
+order_list_response_serializer = build_paginated_success_envelope_serializer(
+    name="OrderListResponseEnvelope",
+    item_serializer=OrderListSerializer(many=True),
+)
+order_detail_response_serializer = build_success_envelope_serializer(
+    name="OrderDetailResponseEnvelope",
+    data_serializer=OrderDetailSerializer,
+)
+null_success_response_serializer = build_success_envelope_serializer(
+    name="OrderNullSuccessResponseEnvelope",
+)
+validation_error_response_serializer = build_error_envelope_serializer("OrderValidationErrorResponseEnvelope")
+auth_error_response_serializer = build_error_envelope_serializer("OrderAuthenticationErrorResponseEnvelope")
+permission_error_response_serializer = build_error_envelope_serializer("OrderPermissionErrorResponseEnvelope")
+not_found_error_response_serializer = build_error_envelope_serializer("OrderNotFoundErrorResponseEnvelope")
+business_error_response_serializer = build_error_envelope_serializer("OrderBusinessErrorResponseEnvelope")
+
+order_list_item_example = {
+    "id": "d5e4ea02-e08e-49b6-b19e-bf28ec1cf05d",
+    "user_id": "f23c6db1-1d72-4a1d-bdd0-270d8c5d6fd6",
+    "user_email": "user@example.com",
+    "status": "pending",
+    "item_count": 2,
+    "total_amount": "599.98",
+    "created_at": 1773400000,
+    "updated_at": 1773400000,
+}
+
+order_detail_example = {
+    "id": "d5e4ea02-e08e-49b6-b19e-bf28ec1cf05d",
+    "user_id": "f23c6db1-1d72-4a1d-bdd0-270d8c5d6fd6",
+    "user_email": "user@example.com",
+    "status": "pending",
+    "items": [
+        {
+            "id": "613a9e96-8330-4d83-8dcc-d1ab3d6ef70b",
+            "product": {
+                "id": "6bf4fd8f-9b7b-4b1f-944b-1e8d6a2eb8b8",
+                "name": "4K Monitor",
+                "description": "27 inch IPS display",
+                "unit_price": "399.99",
+                "category": {
+                    "id": "3d2d5a9a-1111-4c11-9999-1d5f61234567",
+                    "name": "Electronics",
+                },
+            },
+            "quantity": 1,
+            "price": "399.99",
+            "created_at": 1773400000,
+            "updated_at": 1773400000,
+        }
+    ],
+    "timeline": [
+        {
+            "status": "pending",
+            "timestamp": 1773400000,
+        }
+    ],
+    "total_amount": "399.99",
+    "created_at": 1773400000,
+    "updated_at": 1773400000,
+}
+
+validation_error_example = openapi_example(
+    "OrderValidationError",
+    {
+        "status": 400,
+        "data": None,
+        "message": "Validation error. Please check your input.",
+        "errors": {
+            "items": ["At least one order item is required."],
+        },
+    },
+    "Validation error response",
+    status_codes=["400"],
+)
+auth_error_example = openapi_example(
+    "OrderAuthenticationError",
+    {
+        "status": 401,
+        "data": None,
+        "message": "Authentication credentials were not provided or are invalid.",
+        "errors": {
+            "detail": "Authentication credentials were not provided."
+        },
+    },
+    "Authentication error response",
+    status_codes=["401"],
+)
+permission_error_example = openapi_example(
+    "OrderPermissionError",
+    {
+        "status": 403,
+        "data": None,
+        "message": "You do not have permission to perform this action.",
+        "errors": {
+            "detail": "You do not have permission to perform this action."
+        },
+    },
+    "Permission error response",
+    status_codes=["403"],
+)
+not_found_error_example = openapi_example(
+    "OrderNotFoundError",
+    {
+        "status": 404,
+        "data": None,
+        "message": "The requested resource was not found.",
+        "errors": {
+            "detail": "No Order matches the given query."
+        },
+    },
+    "Not found response",
+    status_codes=["404"],
+)
+business_error_example = openapi_example(
+    "OrderBusinessRuleError",
+    {
+        "status": 400,
+        "data": None,
+        "message": "Use the dedicated order status endpoint to update an order.",
+        "errors": {},
+    },
+    "Business-rule error response",
+    status_codes=["400"],
+)
 
 
 class OrderSearchFilter(SearchFilter):
@@ -50,18 +185,266 @@ class OrderSearchFilter(SearchFilter):
 
 
 @extend_schema_view(
-    list=extend_schema(tags=["Orders"]),
-    retrieve=extend_schema(tags=["Orders"]),
-    create=extend_schema(tags=["Orders"]),
-    destroy=extend_schema(tags=["Orders"]),
+    list=extend_schema(
+        tags=["Orders"],
+        responses={
+            200: response_with_examples(
+                order_list_response_serializer,
+                "Paginated order list response.",
+                openapi_example(
+                    "OrderListSuccess",
+                    {
+                        "status": 200,
+                        "message": "Orders retrieved successfully.",
+                        "data": {
+                            "items": [order_list_item_example],
+                            "pagination": {
+                                "page": 1,
+                                "page_size": 10,
+                                "total_items": 1,
+                                "total_pages": 1,
+                                "has_next": False,
+                                "has_previous": False,
+                            },
+                        },
+                    },
+                    "Order list success response",
+                    status_codes=["200"],
+                ),
+            ),
+            401: response_with_examples(auth_error_response_serializer, "Authentication error.", auth_error_example),
+        },
+    ),
+    retrieve=extend_schema(
+        tags=["Orders"],
+        responses={
+            200: response_with_examples(
+                order_detail_response_serializer,
+                "Order detail response.",
+                openapi_example(
+                    "OrderDetailSuccess",
+                    {
+                        "status": 200,
+                        "message": "Order retrieved successfully.",
+                        "data": order_detail_example,
+                    },
+                    "Order detail success response",
+                    status_codes=["200"],
+                ),
+            ),
+            401: response_with_examples(auth_error_response_serializer, "Authentication error.", auth_error_example),
+            404: response_with_examples(not_found_error_response_serializer, "Not found response.", not_found_error_example),
+        },
+    ),
+    create=extend_schema(
+        tags=["Orders"],
+        responses={
+            201: response_with_examples(
+                order_detail_response_serializer,
+                "Order create response.",
+                openapi_example(
+                    "OrderCreateSuccess",
+                    {
+                        "status": 201,
+                        "message": "Order created successfully.",
+                        "data": order_detail_example,
+                    },
+                    "Order create success response",
+                    status_codes=["201"],
+                ),
+            ),
+            400: response_with_examples(
+                validation_error_response_serializer,
+                "Validation error response.",
+                validation_error_example,
+                openapi_example(
+                    "OrderStockError",
+                    {
+                        "status": 400,
+                        "data": None,
+                        "message": "Validation error. Please check your input.",
+                        "errors": {
+                            "non_field_errors": ["Insufficient stock for '4K Monitor'. Available: 0, requested: 2."],
+                        },
+                    },
+                    "Order creation stock validation error",
+                    status_codes=["400"],
+                ),
+            ),
+            401: response_with_examples(auth_error_response_serializer, "Authentication error.", auth_error_example),
+        },
+    ),
+    destroy=extend_schema(
+        tags=["Orders"],
+        responses={
+            200: response_with_examples(
+                null_success_response_serializer,
+                "Order delete response.",
+                openapi_example(
+                    "OrderDeleteSuccess",
+                    {
+                        "status": 200,
+                        "message": "Order deleted successfully.",
+                        "data": None,
+                    },
+                    "Order delete success response",
+                    status_codes=["200"],
+                ),
+            ),
+            401: response_with_examples(auth_error_response_serializer, "Authentication error.", auth_error_example),
+            403: response_with_examples(
+                business_error_response_serializer,
+                "Admin-only delete error response.",
+                openapi_example(
+                    "OrderDeleteForbidden",
+                    {
+                        "status": 403,
+                        "data": None,
+                        "message": "Only admins can delete orders.",
+                        "errors": {},
+                    },
+                    "Delete forbidden business-rule response",
+                    status_codes=["403"],
+                ),
+            ),
+            404: response_with_examples(not_found_error_response_serializer, "Not found response.", not_found_error_example),
+        },
+    ),
     update=extend_schema(exclude=True),
-    partial_update=extend_schema(tags=["Orders"]),
-    status=extend_schema(tags=["Orders"]),
-    cancel=extend_schema(tags=["Orders"]),
+    partial_update=extend_schema(
+        tags=["Orders"],
+        responses={
+            400: response_with_examples(
+                business_error_response_serializer,
+                "Generic order update is not supported.",
+                business_error_example,
+            ),
+            401: response_with_examples(auth_error_response_serializer, "Authentication error.", auth_error_example),
+        },
+    ),
+    status=extend_schema(
+        tags=["Orders"],
+        responses={
+            201: response_with_examples(
+                order_detail_response_serializer,
+                "Order status update response.",
+                openapi_example(
+                    "OrderStatusSuccess",
+                    {
+                        "status": 201,
+                        "message": "Order status updated successfully.",
+                        "data": {
+                            **order_detail_example,
+                            "status": "confirmed",
+                            "timeline": [
+                                {
+                                    "status": "pending",
+                                    "timestamp": 1773400000,
+                                },
+                                {
+                                    "status": "confirmed",
+                                    "timestamp": 1773400600,
+                                },
+                            ],
+                            "updated_at": 1773400600,
+                        },
+                    },
+                    "Order status success response",
+                    status_codes=["201"],
+                ),
+            ),
+            400: response_with_examples(
+                validation_error_response_serializer,
+                "Status transition validation response.",
+                openapi_example(
+                    "OrderStatusTransitionError",
+                    {
+                        "status": 400,
+                        "data": None,
+                        "message": "Validation error. Please check your input.",
+                        "errors": {
+                            "status": ["Cannot transition order from Pending to Delivered."],
+                        },
+                    },
+                    "Invalid status transition response",
+                    status_codes=["400"],
+                ),
+            ),
+            401: response_with_examples(auth_error_response_serializer, "Authentication error.", auth_error_example),
+            403: response_with_examples(permission_error_response_serializer, "Permission error.", permission_error_example),
+            404: response_with_examples(not_found_error_response_serializer, "Not found response.", not_found_error_example),
+        },
+    ),
+    cancel=extend_schema(
+        tags=["Orders"],
+        responses={
+            200: response_with_examples(
+                order_detail_response_serializer,
+                "Order cancel response.",
+                openapi_example(
+                    "OrderCancelSuccess",
+                    {
+                        "status": 200,
+                        "message": "Order cancelled successfully.",
+                        "data": {
+                            **order_detail_example,
+                            "status": "cancelled",
+                            "timeline": [
+                                {
+                                    "status": "pending",
+                                    "timestamp": 1773400000,
+                                },
+                                {
+                                    "status": "cancelled",
+                                    "timestamp": 1773400700,
+                                },
+                            ],
+                            "updated_at": 1773400700,
+                        },
+                    },
+                    "Order cancellation success response",
+                    status_codes=["200"],
+                ),
+            ),
+            400: response_with_examples(
+                business_error_response_serializer,
+                "Order cancellation business-rule response.",
+                openapi_example(
+                    "OrderCancelNotAllowed",
+                    {
+                        "status": 400,
+                        "data": None,
+                        "message": "You cannot cancel this order.",
+                        "errors": {},
+                    },
+                    "Cancellation rejected for owner due to order status",
+                    status_codes=["400"],
+                ),
+            ),
+            401: response_with_examples(auth_error_response_serializer, "Authentication error.", auth_error_example),
+            403: response_with_examples(
+                business_error_response_serializer,
+                "Cancellation forbidden response.",
+                openapi_example(
+                    "OrderCancelForbidden",
+                    {
+                        "status": 403,
+                        "data": None,
+                        "message": "You cannot cancel this order.",
+                        "errors": {},
+                    },
+                    "Cancellation forbidden for non-owner",
+                    status_codes=["403"],
+                ),
+            ),
+            404: response_with_examples(not_found_error_response_serializer, "Not found response.", not_found_error_example),
+        },
+    ),
 )
 class OrderViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
     """Manage order creation, retrieval, lifecycle updates, and cancellations."""
 
+    queryset = Order.objects.none()
     permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend, OrderSearchFilter, OrderingFilter]
     filterset_class = OrderFilter
@@ -70,6 +453,9 @@ class OrderViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         """Return role-aware order data with active items prefetched for responses."""
+        if getattr(self, "swagger_fake_view", False):
+            return Order.objects.none()
+
         item_queryset = OrderItem.objects.filter(is_deleted=False).order_by("-created_at")
         queryset = (
             Order.objects.select_related("user")

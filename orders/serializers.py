@@ -2,6 +2,7 @@ import logging
 from decimal import Decimal
 
 from django.db import transaction
+from drf_spectacular.utils import extend_schema_field, inline_serializer
 from rest_framework import serializers
 
 from common.models import get_unix_timestamp
@@ -49,6 +50,7 @@ class OrderItemReadSerializer(serializers.ModelSerializer):
         fields = ("id", "product", "quantity", "price", "created_at", "updated_at")
         read_only_fields = fields
 
+    @extend_schema_field(OrderItemSnapshotProductSerializer)
     def get_product(self, obj):
         """Return the denormalized product snapshot captured at checkout time."""
         return {
@@ -85,6 +87,7 @@ class OrderListSerializer(serializers.ModelSerializer):
         )
         read_only_fields = fields
 
+    @extend_schema_field(serializers.IntegerField())
     def get_item_count(self, obj):
         """Return the active item count, using annotations when they are available."""
         if hasattr(obj, "active_item_count"):
@@ -116,6 +119,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
         )
         read_only_fields = fields
 
+    @extend_schema_field(OrderItemReadSerializer(many=True))
     def get_items(self, obj):
         """Return active order items, preferring prefetch data when present."""
         items = getattr(obj, "prefetched_active_items", None)
@@ -123,6 +127,16 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             items = obj.items.filter(is_deleted=False).order_by("-created_at")
         return OrderItemReadSerializer(items, many=True).data
 
+    @extend_schema_field(
+        inline_serializer(
+            name="OrderTimelineEntry",
+            fields={
+                "status": serializers.CharField(),
+                "timestamp": serializers.IntegerField(),
+            },
+            many=True,
+        )
+    )
     def get_timeline(self, obj):
         """Hide delivered timeline entries from end users until delivery is complete."""
         request = self.context.get("request")

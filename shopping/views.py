@@ -2,12 +2,19 @@ import logging
 from decimal import Decimal
 
 from django.db.models import DecimalField, ExpressionWrapper, F, Sum
-from drf_spectacular.utils import extend_schema
-from rest_framework import status
+from drf_spectacular.utils import extend_schema, extend_schema_view
+from rest_framework import serializers, status
 from rest_framework.generics import GenericAPIView
 from rest_framework.permissions import IsAuthenticated
 
 from common.responses import error_response, success_response
+from common.swagger import (
+    build_error_envelope_serializer,
+    build_paginated_success_envelope_serializer,
+    build_success_envelope_serializer,
+    openapi_example,
+    response_with_examples,
+)
 from common.views import ResponseEnvelopeMixin
 from shopping.models import CartItem, WishlistItem
 from shopping.serializers import (
@@ -21,7 +28,187 @@ from shopping.serializers import (
 logger = logging.getLogger(__name__)
 
 
-@extend_schema(tags=["Shopping"])
+cart_list_response_serializer = build_paginated_success_envelope_serializer(
+    name="CartListResponseEnvelope",
+    item_serializer=CartItemReadSerializer(many=True),
+    extra_fields={
+        "total_amount": serializers.DecimalField(max_digits=12, decimal_places=2),
+    },
+)
+cart_item_response_serializer = build_success_envelope_serializer(
+    name="CartItemResponseEnvelope",
+    data_serializer=CartItemReadSerializer,
+)
+wishlist_list_response_serializer = build_paginated_success_envelope_serializer(
+    name="WishlistListResponseEnvelope",
+    item_serializer=WishlistItemReadSerializer(many=True),
+)
+wishlist_item_response_serializer = build_success_envelope_serializer(
+    name="WishlistItemResponseEnvelope",
+    data_serializer=WishlistItemReadSerializer,
+)
+null_success_response_serializer = build_success_envelope_serializer(
+    name="ShoppingNullSuccessResponseEnvelope",
+)
+validation_error_response_serializer = build_error_envelope_serializer("ShoppingValidationErrorResponseEnvelope")
+auth_error_response_serializer = build_error_envelope_serializer("ShoppingAuthenticationErrorResponseEnvelope")
+not_found_error_response_serializer = build_error_envelope_serializer("ShoppingNotFoundErrorResponseEnvelope")
+business_error_response_serializer = build_error_envelope_serializer("ShoppingBusinessErrorResponseEnvelope")
+
+cart_item_example = {
+    "id": 12,
+    "product": {
+        "id": "6bf4fd8f-9b7b-4b1f-944b-1e8d6a2eb8b8",
+        "name": "4K Monitor",
+        "description": "27 inch IPS display",
+        "unit_price": "399.99",
+        "category": {
+            "id": "3d2d5a9a-1111-4c11-9999-1d5f61234567",
+            "name": "Electronics",
+        },
+    },
+    "quantity": 2,
+    "line_total": "799.98",
+    "created_at": 1773500000,
+    "updated_at": 1773500000,
+}
+
+wishlist_item_example = {
+    "id": 7,
+    "product": {
+        "id": "6bf4fd8f-9b7b-4b1f-944b-1e8d6a2eb8b8",
+        "name": "4K Monitor",
+        "description": "27 inch IPS display",
+        "unit_price": "399.99",
+        "category": {
+            "id": "3d2d5a9a-1111-4c11-9999-1d5f61234567",
+            "name": "Electronics",
+        },
+    },
+    "created_at": 1773500100,
+    "updated_at": 1773500100,
+}
+
+auth_error_example = openapi_example(
+    "ShoppingAuthenticationError",
+    {
+        "status": 401,
+        "data": None,
+        "message": "Authentication credentials were not provided or are invalid.",
+        "errors": {
+            "detail": "Authentication credentials were not provided."
+        },
+    },
+    "Authentication error response",
+    status_codes=["401"],
+)
+validation_error_example = openapi_example(
+    "ShoppingValidationError",
+    {
+        "status": 400,
+        "data": None,
+        "message": "Validation error. Please check your input.",
+        "errors": {
+            "quantity": ["Ensure this value is greater than or equal to 1."],
+        },
+    },
+    "Validation error response",
+    status_codes=["400"],
+)
+not_found_error_example = openapi_example(
+    "ShoppingNotFoundError",
+    {
+        "status": 404,
+        "data": None,
+        "message": "The requested resource was not found.",
+        "errors": {
+            "detail": "Cart item not found."
+        },
+    },
+    "Not found response",
+    status_codes=["404"],
+)
+
+
+@extend_schema_view(
+    get=extend_schema(
+        tags=["Shopping"],
+        responses={
+            200: response_with_examples(
+                cart_list_response_serializer,
+                "Cart list response.",
+                openapi_example(
+                    "CartListSuccess",
+                    {
+                        "status": 200,
+                        "message": "Cart retrieved successfully.",
+                        "data": {
+                            "items": [cart_item_example],
+                            "pagination": {
+                                "page": 1,
+                                "page_size": 10,
+                                "total_items": 1,
+                                "total_pages": 1,
+                                "has_next": False,
+                                "has_previous": False,
+                            },
+                            "total_amount": "799.98",
+                        },
+                    },
+                    "Cart list success response",
+                    status_codes=["200"],
+                ),
+            ),
+            401: response_with_examples(
+                auth_error_response_serializer,
+                "Authentication error response.",
+                auth_error_example,
+            ),
+        },
+    ),
+    post=extend_schema(
+        tags=["Shopping"],
+        responses={
+            201: response_with_examples(
+                cart_item_response_serializer,
+                "Cart add response.",
+                openapi_example(
+                    "CartCreateSuccess",
+                    {
+                        "status": 201,
+                        "message": "Item added to cart successfully.",
+                        "data": cart_item_example,
+                    },
+                    "Cart add success response",
+                    status_codes=["201"],
+                ),
+            ),
+            400: response_with_examples(
+                business_error_response_serializer,
+                "Cart validation and stock error response.",
+                validation_error_example,
+                openapi_example(
+                    "CartStockError",
+                    {
+                        "status": 400,
+                        "data": None,
+                        "message": "Only 1 item(s) available in stock.",
+                        "errors": {
+                            "quantity": ["Only 1 item(s) available in stock."],
+                        },
+                    },
+                    "Cart stock mismatch response",
+                    status_codes=["400"],
+                ),
+            ),
+            401: response_with_examples(
+                auth_error_response_serializer,
+                "Authentication error response.",
+                auth_error_example,
+            ),
+        },
+    ),
+)
 class CartView(ResponseEnvelopeMixin, GenericAPIView):
     """Manage the authenticated user's shopping cart."""
 
@@ -85,7 +272,89 @@ class CartView(ResponseEnvelopeMixin, GenericAPIView):
         return success_response("Item added to cart successfully.", data=output, status_code=status.HTTP_201_CREATED)
 
 
-@extend_schema(tags=["Shopping"])
+@extend_schema_view(
+    patch=extend_schema(
+        tags=["Shopping"],
+        responses={
+            200: response_with_examples(
+                cart_item_response_serializer,
+                "Cart item update response.",
+                openapi_example(
+                    "CartUpdateSuccess",
+                    {
+                        "status": 200,
+                        "message": "Cart item updated successfully.",
+                        "data": {
+                            **cart_item_example,
+                            "quantity": 1,
+                            "line_total": "399.99",
+                            "updated_at": 1773500200,
+                        },
+                    },
+                    "Cart update success response",
+                    status_codes=["200"],
+                ),
+            ),
+            400: response_with_examples(
+                business_error_response_serializer,
+                "Cart item validation/business response.",
+                validation_error_example,
+                openapi_example(
+                    "CartProductMismatch",
+                    {
+                        "status": 400,
+                        "data": None,
+                        "message": "Product in payload does not match the URL.",
+                        "errors": {
+                            "product_id": ["Product in payload does not match the URL."],
+                        },
+                    },
+                    "Cart URL/payload mismatch response",
+                    status_codes=["400"],
+                ),
+            ),
+            401: response_with_examples(
+                auth_error_response_serializer,
+                "Authentication error response.",
+                auth_error_example,
+            ),
+            404: response_with_examples(
+                not_found_error_response_serializer,
+                "Cart item not found response.",
+                not_found_error_example,
+            ),
+        },
+    ),
+    delete=extend_schema(
+        tags=["Shopping"],
+        responses={
+            200: response_with_examples(
+                null_success_response_serializer,
+                "Cart delete response.",
+                openapi_example(
+                    "CartDeleteSuccess",
+                    {
+                        "status": 200,
+                        "message": "Cart item removed successfully.",
+                        "data": None,
+                    },
+                    "Cart delete success response",
+                    status_codes=["200"],
+                ),
+            ),
+            401: response_with_examples(
+                auth_error_response_serializer,
+                "Authentication error response.",
+                auth_error_example,
+            ),
+            404: response_with_examples(
+                not_found_error_response_serializer,
+                "Cart item not found response.",
+                not_found_error_example,
+            ),
+        },
+    ),
+)
 class CartItemDetailView(GenericAPIView):
     """Update or remove a single cart line item for the authenticated user."""
 
@@ -142,7 +411,83 @@ class CartItemDetailView(GenericAPIView):
         return success_response("Cart item removed successfully.", data=None)
 
 
-@extend_schema(tags=["Shopping"])
+@extend_schema_view(
+    get=extend_schema(
+        tags=["Shopping"],
+        responses={
+            200: response_with_examples(
+                wishlist_list_response_serializer,
+                "Wishlist list response.",
+                openapi_example(
+                    "WishlistListSuccess",
+                    {
+                        "status": 200,
+                        "message": "Wishlist retrieved successfully.",
+                        "data": {
+                            "items": [wishlist_item_example],
+                            "pagination": {
+                                "page": 1,
+                                "page_size": 10,
+                                "total_items": 1,
+                                "total_pages": 1,
+                                "has_next": False,
+                                "has_previous": False,
+                            },
+                        },
+                    },
+                    "Wishlist list success response",
+                    status_codes=["200"],
+                ),
+            ),
+            401: response_with_examples(
+                auth_error_response_serializer,
+                "Authentication error response.",
+                auth_error_example,
+            ),
+        },
+    ),
+    post=extend_schema(
+        tags=["Shopping"],
+        responses={
+            201: response_with_examples(
+                wishlist_item_response_serializer,
+                "Wishlist add response.",
+                openapi_example(
+                    "WishlistCreateSuccess",
+                    {
+                        "status": 201,
+                        "message": "Item added to wishlist successfully.",
+                        "data": wishlist_item_example,
+                    },
+                    "Wishlist add success response",
+                    status_codes=["201"],
+                ),
+            ),
+            400: response_with_examples(
+                validation_error_response_serializer,
+                "Wishlist validation response.",
+                openapi_example(
+                    "WishlistValidationError",
+                    {
+                        "status": 400,
+                        "data": None,
+                        "message": "Validation error. Please check your input.",
+                        "errors": {
+                            "product_id": ["Product is not available."],
+                        },
+                    },
+                    "Wishlist validation error response",
+                    status_codes=["400"],
+                ),
+            ),
+            401: response_with_examples(
+                auth_error_response_serializer,
+                "Authentication error response.",
+                auth_error_example,
+            ),
+        },
+    ),
+)
 class WishlistView(ResponseEnvelopeMixin, GenericAPIView):
     """Manage the authenticated user's wishlist."""
 
@@ -189,7 +534,49 @@ class WishlistView(ResponseEnvelopeMixin, GenericAPIView):
         )
 
 
-@extend_schema(tags=["Shopping"])
+@extend_schema_view(
+    delete=extend_schema(
+        tags=["Shopping"],
+        responses={
+            200: response_with_examples(
+                null_success_response_serializer,
+                "Wishlist delete response.",
+                openapi_example(
+                    "WishlistDeleteSuccess",
+                    {
+                        "status": 200,
+                        "message": "Wishlist item removed successfully.",
+                        "data": None,
+                    },
+                    "Wishlist delete success response",
+                    status_codes=["200"],
+                ),
+            ),
+            401: response_with_examples(
+                auth_error_response_serializer,
+                "Authentication error response.",
+                auth_error_example,
+            ),
+            404: response_with_examples(
+                not_found_error_response_serializer,
+                "Wishlist item not found response.",
+                openapi_example(
+                    "WishlistNotFound",
+                    {
+                        "status": 404,
+                        "data": None,
+                        "message": "The requested resource was not found.",
+                        "errors": {
+                            "detail": "Wishlist item not found."
+                        },
+                    },
+                    "Wishlist item not found response",
+                    status_codes=["404"],
+                ),
+            ),
+        },
+    ),
+)
 class WishlistItemDetailView(GenericAPIView):
     """Remove a single product from the authenticated user's wishlist."""
 

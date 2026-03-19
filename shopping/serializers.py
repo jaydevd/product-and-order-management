@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from products.models import Product
@@ -49,6 +50,7 @@ class CartItemReadSerializer(serializers.ModelSerializer):
         fields = ("id", "product", "quantity", "line_total", "created_at", "updated_at")
         read_only_fields = fields
 
+    @extend_schema_field(serializers.DecimalField(max_digits=12, decimal_places=2))
     def get_line_total(self, obj):
         """Return the computed subtotal for this cart row."""
         return obj.product.price * obj.quantity

@@ -1,11 +1,19 @@
 from django.shortcuts import get_object_or_404
-from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
+from drf_spectacular.utils import extend_schema, extend_schema_view, inline_serializer
 from rest_framework import mixins, status, viewsets
 from rest_framework.generics import CreateAPIView, GenericAPIView, RetrieveUpdateAPIView
 from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework import serializers
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from common.responses import success_response
+from common.swagger import (
+    build_error_envelope_serializer,
+    build_paginated_success_envelope_serializer,
+    build_success_envelope_serializer,
+    openapi_example,
+    response_with_examples,
+)
 from common.views import ResponseEnvelopeMixin
 from user.models import User
 from user.permissions import IsAdmin
@@ -23,9 +31,233 @@ from user.serializers import (
 )
 
 
+login_data_serializer = inline_serializer(
+    name="LoginResponseData",
+    fields={
+        "access": serializers.CharField(),
+        "refresh": serializers.CharField(),
+        "user": UserSummarySerializer(),
+    },
+)
+
+token_refresh_data_serializer = inline_serializer(
+    name="TokenRefreshResponseData",
+    fields={
+        "access": serializers.CharField(),
+        "refresh": serializers.CharField(),
+    },
+)
+
+user_list_response_serializer = build_paginated_success_envelope_serializer(
+    name="UserListResponseEnvelope",
+    item_serializer=AdminUserUpdateSerializer(many=True),
+)
+user_detail_response_serializer = build_success_envelope_serializer(
+    name="UserDetailResponseEnvelope",
+    data_serializer=AdminUserUpdateSerializer,
+)
+profile_response_serializer = build_success_envelope_serializer(
+    name="ProfileResponseEnvelope",
+    data_serializer=ProfileSerializer,
+)
+register_response_serializer = build_success_envelope_serializer(
+    name="RegisterResponseEnvelope",
+    data_serializer=UserSummarySerializer,
+)
+login_response_serializer = build_success_envelope_serializer(
+    name="LoginResponseEnvelope",
+    data_serializer=login_data_serializer,
+)
+token_refresh_response_serializer = build_success_envelope_serializer(
+    name="TokenRefreshResponseEnvelope",
+    data_serializer=token_refresh_data_serializer,
+)
+null_success_response_serializer = build_success_envelope_serializer(
+    name="NullSuccessResponseEnvelope",
+)
+validation_error_response_serializer = build_error_envelope_serializer("ValidationErrorResponseEnvelope")
+auth_error_response_serializer = build_error_envelope_serializer("AuthenticationErrorResponseEnvelope")
+permission_error_response_serializer = build_error_envelope_serializer("PermissionErrorResponseEnvelope")
+not_found_error_response_serializer = build_error_envelope_serializer("NotFoundErrorResponseEnvelope")
+
+user_summary_example = {
+    "id": "f23c6db1-1d72-4a1d-bdd0-270d8c5d6fd6",
+    "email": "user@example.com",
+    "first_name": "Asha",
+    "last_name": "Patel",
+    "role": "user",
+    "is_active": True,
+    "created_at": 1773100000,
+    "updated_at": 1773100000,
+}
+
+admin_user_example = {
+    "id": "0a4ba3d2-8aeb-4c36-a0fc-ff6a55cbe2b1",
+    "email": "manager@example.com",
+    "first_name": "Riya",
+    "last_name": "Shah",
+    "role": "manager",
+    "is_active": True,
+    "created_at": 1773200000,
+    "updated_at": 1773200500,
+}
+
+register_success_example = openapi_example(
+    "RegisterSuccess",
+    {
+        "status": 201,
+        "message": "User registered successfully.",
+        "data": user_summary_example,
+    },
+    "Registration success response",
+    status_codes=["201"],
+)
+login_success_example = openapi_example(
+    "LoginSuccess",
+    {
+        "status": 200,
+        "message": "Login successful.",
+        "data": {
+            "access": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.access",
+            "refresh": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.refresh",
+            "user": user_summary_example,
+        },
+    },
+    "Login success response",
+    status_codes=["200"],
+)
+token_refresh_success_example = openapi_example(
+    "TokenRefreshSuccess",
+    {
+        "status": 200,
+        "message": "Token refreshed successfully.",
+        "data": {
+            "access": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.new-access",
+            "refresh": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.rotated-refresh",
+        },
+    },
+    "Token refresh success response",
+    status_codes=["200"],
+)
+null_success_example = openapi_example(
+    "NullSuccess",
+    {
+        "status": 200,
+        "message": "Operation completed successfully.",
+        "data": None,
+    },
+    "Null-data success response",
+    status_codes=["200"],
+)
+validation_error_example = openapi_example(
+    "ValidationError",
+    {
+        "status": 400,
+        "data": None,
+        "message": "Validation error. Please check your input.",
+        "errors": {
+            "email": ["A user with this email already exists."],
+            "password": ["This password is too common."],
+        },
+    },
+    "Validation error response",
+    status_codes=["400"],
+)
+auth_error_example = openapi_example(
+    "AuthenticationError",
+    {
+        "status": 401,
+        "data": None,
+        "message": "Authentication credentials were not provided or are invalid.",
+        "errors": {
+            "detail": "Authentication credentials were not provided."
+        },
+    },
+    "Authentication error response",
+    status_codes=["401"],
+)
+permission_error_example = openapi_example(
+    "PermissionError",
+    {
+        "status": 403,
+        "data": None,
+        "message": "You do not have permission to perform this action.",
+        "errors": {
+            "detail": "You do not have permission to perform this action."
+        },
+    },
+    "Permission error response",
+    status_codes=["403"],
+)
+not_found_error_example = openapi_example(
+    "NotFoundError",
+    {
+        "status": 404,
+        "data": None,
+        "message": "The requested resource was not found.",
+        "errors": {
+            "detail": "No User matches the given query."
+        },
+    },
+    "Not found response",
+    status_codes=["404"],
+)
+user_list_success_example = openapi_example(
+    "UserListSuccess",
+    {
+        "status": 200,
+        "message": "Users retrieved successfully.",
+        "data": {
+            "items": [admin_user_example],
+            "pagination": {
+                "page": 1,
+                "page_size": 10,
+                "total_items": 1,
+                "total_pages": 1,
+                "has_next": False,
+                "has_previous": False,
+            },
+        },
+    },
+    "Paginated user list response",
+    status_codes=["200"],
+)
+profile_success_example = openapi_example(
+    "ProfileSuccess",
+    {
+        "status": 200,
+        "message": "Profile retrieved successfully.",
+        "data": user_summary_example,
+    },
+    "Profile success response",
+    status_codes=["200"],
+)
+user_detail_success_example = openapi_example(
+    "UserDetailSuccess",
+    {
+        "status": 200,
+        "message": "User retrieved successfully.",
+        "data": admin_user_example,
+    },
+    "User detail success response",
+    status_codes=["200"],
+)
+
+
 @extend_schema(
     tags=["Authentication"],
-    responses={201: OpenApiResponse(response=RegisterSerializer)},
+    responses={
+        201: response_with_examples(
+            register_response_serializer,
+            "User registration response.",
+            register_success_example,
+        ),
+        400: response_with_examples(
+            validation_error_response_serializer,
+            "Validation error response.",
+            validation_error_example,
+        ),
+    },
 )
 class RegisterView(ResponseEnvelopeMixin, CreateAPIView):
     """Create a new user account with the public registration workflow."""
@@ -49,7 +281,18 @@ class RegisterView(ResponseEnvelopeMixin, CreateAPIView):
 
 @extend_schema(
     tags=["Authentication"],
-    responses={200: OpenApiResponse(description="JWT tokens issued successfully.")},
+    responses={
+        200: response_with_examples(
+            login_response_serializer,
+            "JWT tokens issued successfully.",
+            login_success_example,
+        ),
+        400: response_with_examples(
+            validation_error_response_serializer,
+            "Validation error response.",
+            validation_error_example,
+        ),
+    },
 )
 class LoginView(TokenObtainPairView):
     """Issue JWT access and refresh tokens for a valid user."""
@@ -67,7 +310,21 @@ class LoginView(TokenObtainPairView):
         )
 
 
-@extend_schema(tags=["Authentication"])
+@extend_schema(
+    tags=["Authentication"],
+    responses={
+        200: response_with_examples(
+            token_refresh_response_serializer,
+            "Refresh token response.",
+            token_refresh_success_example,
+        ),
+        400: response_with_examples(
+            validation_error_response_serializer,
+            "Validation error response.",
+            validation_error_example,
+        ),
+    },
+)
 class CustomTokenRefreshView(TokenRefreshView):
     """Refresh an access token using a valid refresh token."""
 
@@ -84,7 +341,35 @@ class CustomTokenRefreshView(TokenRefreshView):
         )
 
 
-@extend_schema(tags=["Authentication"])
+@extend_schema(
+    tags=["Authentication"],
+    responses={
+        200: response_with_examples(
+            null_success_response_serializer,
+            "Logout response.",
+            openapi_example(
+                "LogoutSuccess",
+                {
+                    "status": 200,
+                    "message": "Logout successful.",
+                    "data": None,
+                },
+                "Logout success response",
+                status_codes=["200"],
+            ),
+        ),
+        400: response_with_examples(
+            validation_error_response_serializer,
+            "Validation error response.",
+            validation_error_example,
+        ),
+        401: response_with_examples(
+            auth_error_response_serializer,
+            "Authentication error response.",
+            auth_error_example,
+        ),
+    },
+)
 class LogoutView(ResponseEnvelopeMixin, GenericAPIView):
     """Blacklist a refresh token so the current session can no longer be reused."""
 
@@ -100,8 +385,54 @@ class LogoutView(ResponseEnvelopeMixin, GenericAPIView):
 
 
 @extend_schema_view(
-    get=extend_schema(tags=["Users"]),
-    patch=extend_schema(tags=["Users"]),
+    get=extend_schema(
+        tags=["Users"],
+        responses={
+            200: response_with_examples(
+                profile_response_serializer,
+                "Profile response.",
+                profile_success_example,
+            ),
+            401: response_with_examples(
+                auth_error_response_serializer,
+                "Authentication error response.",
+                auth_error_example,
+            ),
+        },
+    ),
+    patch=extend_schema(
+        tags=["Users"],
+        responses={
+            200: response_with_examples(
+                profile_response_serializer,
+                "Profile update response.",
+                openapi_example(
+                    "ProfileUpdateSuccess",
+                    {
+                        "status": 200,
+                        "message": "Profile updated successfully.",
+                        "data": {
+                            **user_summary_example,
+                            "first_name": "Aarav",
+                            "updated_at": 1773200800,
+                        },
+                    },
+                    "Profile update success response",
+                    status_codes=["200"],
+                ),
+            ),
+            400: response_with_examples(
+                validation_error_response_serializer,
+                "Validation error response.",
+                validation_error_example,
+            ),
+            401: response_with_examples(
+                auth_error_response_serializer,
+                "Authentication error response.",
+                auth_error_example,
+            ),
+        },
+    ),
     put=extend_schema(tags=["Users"], exclude=True)
 )
 class ProfileView(ResponseEnvelopeMixin, RetrieveUpdateAPIView):
@@ -136,7 +467,47 @@ class ProfileView(ResponseEnvelopeMixin, RetrieveUpdateAPIView):
         return self.success(data=serializer.data, message=self.update_message)
 
 
-@extend_schema(tags=["Authentication"])
+@extend_schema(
+    tags=["Authentication"],
+    responses={
+        200: response_with_examples(
+            null_success_response_serializer,
+            "Change password response.",
+            openapi_example(
+                "ChangePasswordSuccess",
+                {
+                    "status": 200,
+                    "message": "Password changed successfully.",
+                    "data": None,
+                },
+                "Change password success response",
+                status_codes=["200"],
+            ),
+        ),
+        400: response_with_examples(
+            validation_error_response_serializer,
+            "Validation error response.",
+            openapi_example(
+                "ChangePasswordValidationError",
+                {
+                    "status": 400,
+                    "data": None,
+                    "message": "Validation error. Please check your input.",
+                    "errors": {
+                        "old_password": ["Old password is incorrect."],
+                    },
+                },
+                "Change password validation error",
+                status_codes=["400"],
+            ),
+        ),
+        401: response_with_examples(
+            auth_error_response_serializer,
+            "Authentication error response.",
+            auth_error_example,
+        ),
+    },
+)
 class ChangePasswordView(ResponseEnvelopeMixin, GenericAPIView):
     """Allow an authenticated user to change their password."""
 
@@ -151,7 +522,30 @@ class ChangePasswordView(ResponseEnvelopeMixin, GenericAPIView):
         return self.success(data=None, message="Password changed successfully.")
 
 
-@extend_schema(tags=["Authentication"])
+@extend_schema(
+    tags=["Authentication"],
+    responses={
+        200: response_with_examples(
+            null_success_response_serializer,
+            "Forgot password response.",
+            openapi_example(
+                "ForgotPasswordSuccess",
+                {
+                    "status": 200,
+                    "message": "If an account exists for this email, a password reset link has been sent.",
+                    "data": None,
+                },
+                "Forgot password success response",
+                status_codes=["200"],
+            ),
+        ),
+        400: response_with_examples(
+            validation_error_response_serializer,
+            "Validation error response.",
+            validation_error_example,
+        ),
+    },
+)
 class ForgotPasswordView(ResponseEnvelopeMixin, GenericAPIView):
     """Trigger the password reset email workflow for an existing account."""
 
@@ -169,7 +563,42 @@ class ForgotPasswordView(ResponseEnvelopeMixin, GenericAPIView):
         )
 
 
-@extend_schema(tags=["Authentication"])
+@extend_schema(
+    tags=["Authentication"],
+    responses={
+        200: response_with_examples(
+            null_success_response_serializer,
+            "Reset password response.",
+            openapi_example(
+                "ResetPasswordSuccess",
+                {
+                    "status": 200,
+                    "message": "Password reset successfully.",
+                    "data": None,
+                },
+                "Reset password success response",
+                status_codes=["200"],
+            ),
+        ),
+        400: response_with_examples(
+            validation_error_response_serializer,
+            "Validation error response.",
+            openapi_example(
+                "ResetPasswordValidationError",
+                {
+                    "status": 400,
+                    "data": None,
+                    "message": "Validation error. Please check your input.",
+                    "errors": {
+                        "token": ["Reset link is invalid or has expired."],
+                    },
+                },
+                "Reset password validation error",
+                status_codes=["400"],
+            ),
+        ),
+    },
+)
 class ResetPasswordView(ResponseEnvelopeMixin, GenericAPIView):
     """Complete a password reset using a reset token and new password."""
 
@@ -185,10 +614,128 @@ class ResetPasswordView(ResponseEnvelopeMixin, GenericAPIView):
 
 
 @extend_schema_view(
-    list=extend_schema(tags=["Users"]),
-    retrieve=extend_schema(tags=["Users"]),
-    partial_update=extend_schema(tags=["Users"]),
-    destroy=extend_schema(tags=["Users"]),
+    list=extend_schema(
+        tags=["Users"],
+        responses={
+            200: response_with_examples(
+                user_list_response_serializer,
+                "Paginated user list response.",
+                user_list_success_example,
+            ),
+            401: response_with_examples(
+                auth_error_response_serializer,
+                "Authentication error response.",
+                auth_error_example,
+            ),
+            403: response_with_examples(
+                permission_error_response_serializer,
+                "Permission error response.",
+                permission_error_example,
+            ),
+        },
+    ),
+    retrieve=extend_schema(
+        tags=["Users"],
+        responses={
+            200: response_with_examples(
+                user_detail_response_serializer,
+                "User detail response.",
+                user_detail_success_example,
+            ),
+            401: response_with_examples(
+                auth_error_response_serializer,
+                "Authentication error response.",
+                auth_error_example,
+            ),
+            403: response_with_examples(
+                permission_error_response_serializer,
+                "Permission error response.",
+                permission_error_example,
+            ),
+            404: response_with_examples(
+                not_found_error_response_serializer,
+                "Not found response.",
+                not_found_error_example,
+            ),
+        },
+    ),
+    partial_update=extend_schema(
+        tags=["Users"],
+        responses={
+            200: response_with_examples(
+                user_detail_response_serializer,
+                "User update response.",
+                openapi_example(
+                    "UserUpdateSuccess",
+                    {
+                        "status": 200,
+                        "message": "User updated successfully.",
+                        "data": {
+                            **admin_user_example,
+                            "role": "admin",
+                            "updated_at": 1773200900,
+                        },
+                    },
+                    "User update success response",
+                    status_codes=["200"],
+                ),
+            ),
+            400: response_with_examples(
+                validation_error_response_serializer,
+                "Validation error response.",
+                validation_error_example,
+            ),
+            401: response_with_examples(
+                auth_error_response_serializer,
+                "Authentication error response.",
+                auth_error_example,
+            ),
+            403: response_with_examples(
+                permission_error_response_serializer,
+                "Permission error response.",
+                permission_error_example,
+            ),
+            404: response_with_examples(
+                not_found_error_response_serializer,
+                "Not found response.",
+                not_found_error_example,
+            ),
+        },
+    ),
+    destroy=extend_schema(
+        tags=["Users"],
+        responses={
+            200: response_with_examples(
+                null_success_response_serializer,
+                "User delete response.",
+                openapi_example(
+                    "UserDeleteSuccess",
+                    {
+                        "status": 200,
+                        "message": "User deleted successfully.",
+                        "data": None,
+                    },
+                    "User delete success response",
+                    status_codes=["200"],
+                ),
+            ),
+            401: response_with_examples(
+                auth_error_response_serializer,
+                "Authentication error response.",
+                auth_error_example,
+            ),
+            403: response_with_examples(
+                permission_error_response_serializer,
+                "Permission error response.",
+                permission_error_example,
+            ),
+            404: response_with_examples(
+                not_found_error_response_serializer,
+                "Not found response.",
+                not_found_error_example,
+            ),
+        },
+    ),
 )
 class UserViewSet(
     ResponseEnvelopeMixin,

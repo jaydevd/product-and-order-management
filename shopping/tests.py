@@ -114,6 +114,33 @@ class ShoppingApiTests(APITestCase):
             has_previous=True,
         )
 
+    def test_cart_list_supports_ordering_by_product_name_and_price(self):
+        self.client.force_authenticate(self.user)
+        alpha = self.create_product("Alpha", price="300.00")
+        zulu = self.create_product("Zulu", price="50.00")
+        CartItem.objects.create(user=self.user, product=zulu, quantity=1)
+        CartItem.objects.create(user=self.user, product=alpha, quantity=1)
+
+        name_response = self.client.get("/shopping/cart/?ordering=product__name")
+        price_response = self.client.get("/shopping/cart/?ordering=-product__price")
+
+        self.assertEqual(name_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(price_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(name_response.data["data"]["items"][0]["product"]["name"], "Product Alpha")
+        self.assertEqual(price_response.data["data"]["items"][0]["product"]["name"], "Product Alpha")
+
+    def test_cart_list_keeps_default_newest_first_without_ordering_param(self):
+        self.client.force_authenticate(self.user)
+        older_product = self.create_product("Older", price="20.00")
+        newer_product = self.create_product("Newer", price="30.00")
+        CartItem.objects.create(user=self.user, product=older_product, quantity=1, created_at=1773662400, updated_at=1773662400)
+        CartItem.objects.create(user=self.user, product=newer_product, quantity=1, created_at=1773662500, updated_at=1773662500)
+
+        response = self.client.get("/shopping/cart/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["data"]["items"][0]["product"]["name"], "Product Newer")
+
     def test_user_can_add_and_remove_wishlist_item(self):
         self.client.force_authenticate(self.user)
 
@@ -180,3 +207,30 @@ class ShoppingApiTests(APITestCase):
             has_next=True,
             has_previous=True,
         )
+
+    def test_wishlist_list_supports_ordering_by_product_name_and_price(self):
+        self.client.force_authenticate(self.user)
+        alpha = self.create_product("Alpha Wish", price="300.00")
+        zulu = self.create_product("Zulu Wish", price="50.00")
+        WishlistItem.objects.create(user=self.user, product=zulu)
+        WishlistItem.objects.create(user=self.user, product=alpha)
+
+        name_response = self.client.get("/shopping/wishlist/?ordering=product__name")
+        price_response = self.client.get("/shopping/wishlist/?ordering=-product__price")
+
+        self.assertEqual(name_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(price_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(name_response.data["data"]["items"][0]["product"]["name"], "Product Alpha Wish")
+        self.assertEqual(price_response.data["data"]["items"][0]["product"]["name"], "Product Alpha Wish")
+
+    def test_wishlist_list_keeps_default_newest_first_without_ordering_param(self):
+        self.client.force_authenticate(self.user)
+        older_product = self.create_product("Older Wish", price="20.00")
+        newer_product = self.create_product("Newer Wish", price="30.00")
+        WishlistItem.objects.create(user=self.user, product=older_product, created_at=1773662400, updated_at=1773662400)
+        WishlistItem.objects.create(user=self.user, product=newer_product, created_at=1773662500, updated_at=1773662500)
+
+        response = self.client.get("/shopping/wishlist/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["data"]["items"][0]["product"]["name"], "Product Newer Wish")

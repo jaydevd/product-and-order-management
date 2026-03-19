@@ -330,6 +330,17 @@ class ProductApiTests(APITestCase):
         self.assertEqual(list_response.status_code, status.HTTP_200_OK)
         self.assertIn("items", list_response.data["data"])
 
+    def test_category_list_supports_explicit_ordering(self):
+        self.client.force_authenticate(self.admin)
+
+        ascending_response = self.client.get("/products/categories/?ordering=name")
+        descending_response = self.client.get("/products/categories/?ordering=-name")
+
+        self.assertEqual(ascending_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(descending_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(ascending_response.data["data"]["items"][0]["name"], "Books")
+        self.assertEqual(descending_response.data["data"]["items"][0]["name"], "Electronics")
+
 
 class ProductModelTests(APITestCase):
     def test_product_category_and_product_use_soft_delete_and_unix_timestamps(self):

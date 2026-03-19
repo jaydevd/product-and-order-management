@@ -208,6 +208,8 @@ class UserViewSet(
     retrieve_message = "User retrieved successfully."
     update_message = "User updated successfully."
     delete_message = "User deleted successfully."
+    ordering_fields = ("email", "first_name", "last_name", "role", "is_active", "created_at", "updated_at")
+    ordering = ("-created_at",)
 
     def get_queryset(self):
         """Return the user queryset filtered by optional admin query parameters."""

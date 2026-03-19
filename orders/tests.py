@@ -107,6 +107,87 @@ class OrderApiTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["data"]["pagination"]["total_items"], 2)
 
+    def test_order_list_searches_by_product_snapshot_name(self):
+        self.client.force_authenticate(self.manager)
+
+        response = self.client.get("/orders/?search=Phone")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["data"]["pagination"]["total_items"], 1)
+        self.assertEqual(response.data["data"]["items"][0]["id"], str(self.order.id))
+
+    def test_order_list_searches_by_product_category_snapshot_name(self):
+        self.client.force_authenticate(self.manager)
+
+        response = self.client.get("/orders/?search=Electronics")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["data"]["pagination"]["total_items"], 1)
+        self.assertEqual(response.data["data"]["items"][0]["id"], str(self.order.id))
+
+    def test_order_list_searches_by_exact_order_id(self):
+        self.client.force_authenticate(self.manager)
+
+        response = self.client.get(f"/orders/?search={self.order.id}")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["data"]["pagination"]["total_items"], 1)
+        self.assertEqual(response.data["data"]["items"][0]["id"], str(self.order.id))
+
+    def test_order_list_search_does_not_duplicate_order_when_multiple_items_match(self):
+        OrderItem.objects.create(
+            order=self.order,
+            product=self.secondary_product,
+            quantity=1,
+            price=Decimal("199.99"),
+            product_name="Phone Case",
+            product_description="Phone accessory",
+            product_unit_price=Decimal("199.99"),
+            product_category_id=self.category.id,
+            product_category_name=self.category.name,
+            created_at=1773662443,
+            updated_at=1773662443,
+        )
+        self.client.force_authenticate(self.manager)
+
+        response = self.client.get("/orders/?search=Phone")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["data"]["pagination"]["total_items"], 1)
+        self.assertEqual(len(response.data["data"]["items"]), 1)
+
+    def test_order_list_supports_ordering_by_total_amount(self):
+        higher_total_order = Order.objects.create(
+            user=self.other_user,
+            status=OrderStatus.PENDING,
+            total_amount=Decimal("999.99"),
+            status_timeline=[{"status": OrderStatus.PENDING, "timestamp": 1773662444}],
+        )
+        self.client.force_authenticate(self.manager)
+
+        response = self.client.get("/orders/?ordering=total_amount")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["data"]["items"][0]["id"], str(self.order.id))
+        self.assertEqual(response.data["data"]["items"][1]["id"], str(higher_total_order.id))
+
+    def test_order_list_supports_ordering_by_status(self):
+        self.order.status = OrderStatus.SHIPPED
+        self.order.save(update_fields=["status", "updated_at"])
+        other_order = Order.objects.create(
+            user=self.other_user,
+            status=OrderStatus.PENDING,
+            total_amount=Decimal("199.99"),
+            status_timeline=[{"status": OrderStatus.PENDING, "timestamp": 1773662445}],
+        )
+        self.client.force_authenticate(self.manager)
+
+        response = self.client.get("/orders/?ordering=status")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["data"]["items"][0]["id"], str(other_order.id))
+        self.assertEqual(response.data["data"]["items"][1]["id"], str(self.order.id))
+
     def test_order_detail_uses_snapshot_information_after_product_change(self):
         self.product.name = "Phone Updated"
         self.product.description = "Updated description"

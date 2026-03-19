@@ -370,6 +370,24 @@ class UserApiTests(APITestCase):
         self.assertTrue(self.user.is_deleted)
         self.assertFalse(self.user.is_active)
 
+    def test_admin_user_list_supports_explicit_ordering(self):
+        User.objects.create_user(
+            email="aaa@example.com",
+            password="AaaPass123!",
+            first_name="Aaron",
+            last_name="Able",
+            role=Role.USER,
+        )
+        self.client.force_authenticate(self.admin)
+
+        ascending_response = self.client.get("/user/users/?ordering=email")
+        descending_response = self.client.get("/user/users/?ordering=-email")
+
+        self.assertEqual(ascending_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(descending_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(ascending_response.data["data"]["items"][0]["email"], "aaa@example.com")
+        self.assertEqual(descending_response.data["data"]["items"][0]["email"], "user@example.com")
+
     def test_admin_can_update_another_user(self):
         self.client.force_authenticate(self.admin)
 

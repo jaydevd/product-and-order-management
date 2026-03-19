@@ -29,6 +29,7 @@ Supported list filters:
 - `role`
 - `is_active`
 - `search`
+- `ordering`
 - `page`
 - `page_size`
 
@@ -64,6 +65,11 @@ Product list query params:
 | `/products/categories/<uuid:pk>/` | `PUT` | Yes | Admin or Manager |
 | `/products/categories/<uuid:pk>/` | `DELETE` | Yes | Admin |
 
+Category list query params:
+- `ordering`
+- `page`
+- `page_size`
+
 ## Orders
 
 | Endpoint | Method | Auth | Permission |
@@ -80,7 +86,7 @@ Order list query params:
 - `from_date`
 - `to_date`
 - `user`
-- `search`
+- `search` (order id, customer fields, ordered product snapshot text, category snapshot text)
 - `ordering`
 - `page`
 - `page_size`
@@ -117,6 +123,7 @@ Order detail notes:
 | `/shopping/wishlist/<uuid:product_id>/` | `DELETE` | Yes | Authenticated user |
 
 Shopping list query params:
+- `ordering`
 - `page`
 - `page_size`
 

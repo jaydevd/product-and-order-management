@@ -496,7 +496,7 @@ GET /api/orders/
 - `user`: Filter by user ID (Admin/Manager only)
 - `total_price__gte`: Minimum order amount
 - `total_price__lte`: Maximum order amount
-- `search`: Search by user email, first name, or last name
+- `search`: Search by exact order id, user email/name, ordered product snapshot name/description, or snapshot category name
 - `ordering`: Order by created_at, total_price, or status
 - `page`: Page number
 

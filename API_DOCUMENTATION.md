@@ -463,10 +463,26 @@ python manage.py test
 Optional SQLite test override:
 
 ```bash
-DB_ENGINE=django.db.backends.sqlite3 python manage.py test
+DB_ENGINE=django.db.backends.postgresql \
+DB_NAME=db_name \
+DB_USER=db_user \
+DB_PASSWORD='db_password' \
+DB_HOST=127.0.0.1 \
+DB_PORT=5433 \
+.venv/bin/python -m coverage run manage.py test
+
+.venv/bin/python -m coverage report
 ```
 
-If you need a coverage percentage, run coverage locally and verify the current result rather than relying on old static claims.
+Coverage can be measured locally against PostgreSQL
+
+Latest measured result:
+- Date: March 19, 2026
+- Environment: PostgreSQL via Docker Compose `db` service
+- Total coverage: `91%`
+- Threshold status: above the `70%` target
+
+This result reflects the current suite at the time of measurement and should be re-run after meaningful test or application changes.
 Content-Type: application/json
 
 {

@@ -94,7 +94,8 @@ class ProductApiTests(APITestCase):
     def test_product_detail_logs_and_returns_global_500_when_cache_read_fails(self):
         self.client.force_authenticate(self.user)
 
-        with patch("products.views.cache.get", side_effect=RuntimeError("Redis unavailable")):
+        with patch("products.views.cache") as mocked_cache:
+            mocked_cache.get.side_effect = RuntimeError("Redis unavailable")
             with self.assertLogs("products", level="ERROR") as captured_logs:
                 response = self.client.get(f"/products/{self.product.id}/")
 

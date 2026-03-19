@@ -51,11 +51,12 @@ class ProductWriteSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         """Normalize product availability based on the incoming stock value."""
         instance = getattr(self, "instance", None)
+        stock_provided = "stock" in attrs
         stock = attrs.get("stock", getattr(instance, "stock", 0))
 
         if stock == 0:
             attrs["is_available"] = False
-        elif "is_available" not in attrs:
+        elif "is_available" not in attrs and (instance is None or stock_provided):
             attrs["is_available"] = True
 
         return attrs

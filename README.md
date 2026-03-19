@@ -202,8 +202,15 @@ DB_ENGINE=django.db.backends.sqlite3 .venv/bin/python manage.py test
 Coverage command:
 
 ```bash
-coverage run manage.py test
-coverage report
+DB_ENGINE=django.db.backends.postgresql \
+DB_NAME=db_name \
+DB_USER=db_user \
+DB_PASSWORD='db_password' \
+DB_HOST=127.0.0.1 \
+DB_PORT=5433 \
+.venv/bin/python -m coverage run manage.py test
+
+.venv/bin/python -m coverage report
 ```
 
 ## Notes

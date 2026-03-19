@@ -19,7 +19,7 @@ from products.serializers import (
 from user.models import Role
 
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("products")
 
 
 @extend_schema_view(
@@ -131,8 +131,8 @@ class ProductViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
 
     def list(self, request, *args, **kwargs):
         """Return a cached or freshly built paginated product catalog response."""
-        cache_key = make_product_list_cache_key(request.query_params.urlencode(), self.get_product_audience())
         try:
+            cache_key = make_product_list_cache_key(request.query_params.urlencode(), self.get_product_audience())
             cached_payload = cache.get(cache_key)
             if cached_payload is not None:
                 return success_response("Products retrieved successfully.", data=cached_payload)
@@ -152,9 +152,9 @@ class ProductViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
 
     def retrieve(self, request, *args, **kwargs):
         """Return one product, using the audience-specific cache when available."""
-        product = self.get_object()
-        cache_key = make_product_detail_cache_key(product.id, self.get_product_audience())
         try:
+            product = self.get_object()
+            cache_key = make_product_detail_cache_key(product.id, self.get_product_audience())
             cached_payload = cache.get(cache_key)
             if cached_payload is not None:
                 return success_response("Product retrieved successfully.", data=cached_payload)

@@ -35,6 +35,8 @@ class ProductCategoryViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
 
     queryset = ProductCategory.objects.all().order_by("-created_at")
     serializer_class = ProductCategorySerializer
+    ordering_fields = ("name", "created_at", "updated_at")
+    ordering = ("-created_at",)
 
     def get_permissions(self):
         """Apply stricter permissions to category write and delete operations."""

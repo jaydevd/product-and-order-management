@@ -27,6 +27,8 @@ class CartView(ResponseEnvelopeMixin, GenericAPIView):
 
     permission_classes = [IsAuthenticated]
     serializer_class = CartItemWriteSerializer
+    ordering_fields = ("created_at", "updated_at", "quantity", "product__name", "product__price")
+    ordering = ("-created_at",)
 
     def get_queryset(self):
         """Return the current user's cart items with product data preloaded."""
@@ -34,7 +36,7 @@ class CartView(ResponseEnvelopeMixin, GenericAPIView):
 
     def get(self, request, *args, **kwargs):
         """Return the user's paginated cart items and the full cart total."""
-        queryset = self.get_queryset()
+        queryset = self.filter_queryset(self.get_queryset())
         page = self.paginate_queryset(queryset)
         serializer = CartItemReadSerializer(page, many=True)
         total_expression = ExpressionWrapper(
@@ -146,6 +148,8 @@ class WishlistView(ResponseEnvelopeMixin, GenericAPIView):
 
     permission_classes = [IsAuthenticated]
     serializer_class = WishlistItemWriteSerializer
+    ordering_fields = ("created_at", "updated_at", "product__name", "product__price")
+    ordering = ("-created_at",)
 
     def get_queryset(self):
         """Return wishlist items scoped to the authenticated user."""
@@ -153,7 +157,7 @@ class WishlistView(ResponseEnvelopeMixin, GenericAPIView):
 
     def get(self, request, *args, **kwargs):
         """Return the current user's paginated wishlist items."""
-        queryset = self.get_queryset()
+        queryset = self.filter_queryset(self.get_queryset())
         page = self.paginate_queryset(queryset)
         serializer = WishlistItemReadSerializer(page, many=True)
         return self.paginated_response(self.paginator, serializer.data, "Wishlist retrieved successfully.")

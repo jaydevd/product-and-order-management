@@ -1,9 +1,12 @@
 import logging
+import uuid
 
 from django.db.models import Count, Prefetch, Q
 from drf_spectacular.utils import extend_schema, extend_schema_view
+from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.filters import OrderingFilter, SearchFilter
 from rest_framework.permissions import IsAuthenticated
 
 from common.models import get_unix_timestamp
@@ -25,6 +28,27 @@ from user.models import Role
 logger = logging.getLogger(__name__)
 
 
+class OrderSearchFilter(SearchFilter):
+    """Search orders by customer fields, snapshot item text, and exact UUID when applicable."""
+
+    def get_search_fields(self, view, request):
+        search_term = request.query_params.get(self.search_param, "")
+        search_fields = [
+            "user__email",
+            "user__first_name",
+            "user__last_name",
+            "items__product_name",
+            "items__product_description",
+            "items__product_category_name",
+        ]
+
+        try:
+            uuid.UUID(search_term)
+        except (TypeError, ValueError, AttributeError):
+            return search_fields
+        return ["=id", *search_fields]
+
+
 @extend_schema_view(
     list=extend_schema(tags=["Orders"]),
     retrieve=extend_schema(tags=["Orders"]),
@@ -39,8 +63,8 @@ class OrderViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
     """Manage order creation, retrieval, lifecycle updates, and cancellations."""
 
     permission_classes = [IsAuthenticated]
+    filter_backends = [DjangoFilterBackend, OrderSearchFilter, OrderingFilter]
     filterset_class = OrderFilter
-    search_fields = ("user__email", "user__first_name", "user__last_name")
     ordering_fields = ("created_at", "updated_at", "total_amount", "status")
     ordering = ("-created_at",)
 
@@ -72,6 +96,8 @@ class OrderViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
     def list(self, request, *args, **kwargs):
         """Return a paginated list of orders visible to the requesting user."""
         queryset = self.filter_queryset(self.get_queryset())
+        if request.query_params.get("search"):
+            queryset = queryset.distinct()
         page = self.paginate_queryset(queryset)
         serializer = self.get_serializer(page, many=True)
         return self.paginated_response(self.paginator, serializer.data, "Orders retrieved successfully.")

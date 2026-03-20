@@ -5,6 +5,7 @@ services:
     env_file:
       - .env
     environment:
+      ENVIRONMENT: development
       DB_NAME: products_and_orders
       DB_USER: ztlab78
       DB_PASSWORD: ztlab@78

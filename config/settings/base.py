@@ -6,9 +6,11 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 
-load_dotenv()
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
+load_dotenv(BASE_DIR / ".env")
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+ENVIRONMENT = os.getenv("ENVIRONMENT", "development").strip().lower()
+IS_TEST_RUN = "test" in sys.argv
 
 
 def get_bool_env(name: str, default: bool = False) -> bool:
@@ -30,12 +32,25 @@ def get_env_alias(*names: str, default=None):
             return value
     return default
 
-ENVIRONMENT = os.getenv("ENVIRONMENT", "development").strip().lower()
-DEBUG = get_bool_env("DEBUG", default=ENVIRONMENT != "production")
-SECRET_KEY = os.getenv("SECRET_KEY", "unsafe-development-secret-key")
-ALLOWED_HOSTS = get_list_env("ALLOWED_HOSTS", "localhost,127.0.0.1")
-CSRF_TRUSTED_ORIGINS = get_list_env("CSRF_TRUSTED_ORIGINS")
-CORS_ALLOWED_ORIGINS = get_list_env("CORS_ALLOWED_ORIGINS")
+
+def build_simple_jwt(signing_key: str) -> dict:
+    return {
+        "ACCESS_TOKEN_LIFETIME": timedelta(
+            minutes=int(os.getenv("ACCESS_TOKEN_MINUTES", "15"))
+        ),
+        "REFRESH_TOKEN_LIFETIME": timedelta(
+            days=int(os.getenv("REFRESH_TOKEN_DAYS", "7"))
+        ),
+        "ROTATE_REFRESH_TOKENS": True,
+        "BLACKLIST_AFTER_ROTATION": True,
+        "UPDATE_LAST_LOGIN": True,
+        "ALGORITHM": "HS256",
+        "SIGNING_KEY": signing_key,
+        "AUTH_HEADER_TYPES": ("Bearer",),
+        "USER_ID_FIELD": "id",
+        "USER_ID_CLAIM": "user_id",
+    }
+
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -125,7 +140,7 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 AUTH_USER_MODEL = "user.User"
 
-if "test" in sys.argv:
+if IS_TEST_RUN:
     CACHES = {
         "default": {
             "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
@@ -158,22 +173,13 @@ REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "config.exceptions.custom_exception_handler",
 }
 
-SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=int(os.getenv("ACCESS_TOKEN_MINUTES", "15"))),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=int(os.getenv("REFRESH_TOKEN_DAYS", "7"))),
-    "ROTATE_REFRESH_TOKENS": True,
-    "BLACKLIST_AFTER_ROTATION": True,
-    "UPDATE_LAST_LOGIN": True,
-    "ALGORITHM": "HS256",
-    "SIGNING_KEY": SECRET_KEY,
-    "AUTH_HEADER_TYPES": ("Bearer",),
-    "USER_ID_FIELD": "id",
-    "USER_ID_CLAIM": "user_id",
-}
-
 EMAIL_BACKEND = get_env_alias(
     "EMAIL_BACKEND",
-    default="django.core.mail.backends.locmem.EmailBackend" if "test" in sys.argv else "django.core.mail.backends.smtp.EmailBackend",
+    default=(
+        "django.core.mail.backends.locmem.EmailBackend"
+        if IS_TEST_RUN
+        else "django.core.mail.backends.smtp.EmailBackend"
+    ),
 )
 EMAIL_HOST = get_env_alias("EMAIL_HOST", "SMTP_HOST", default="smtp-relay.brevo.com")
 EMAIL_PORT = int(get_env_alias("EMAIL_PORT", "SMTP_PORT", default="587"))
@@ -182,7 +188,10 @@ EMAIL_HOST_PASSWORD = get_env_alias("EMAIL_HOST_PASSWORD", "SMTP_PASSWORD", defa
 EMAIL_USE_TLS = get_bool_env("EMAIL_USE_TLS", get_bool_env("SMTP_USE_TLS", True))
 EMAIL_USE_SSL = get_bool_env("EMAIL_USE_SSL", get_bool_env("SMTP_USE_SSL", False))
 DEFAULT_FROM_EMAIL = get_env_alias("DEFAULT_FROM_EMAIL", default="no-reply@example.com")
-PASSWORD_RESET_FRONTEND_URL = os.getenv("PASSWORD_RESET_FRONTEND_URL", "http://localhost:3000/reset-password")
+PASSWORD_RESET_FRONTEND_URL = os.getenv(
+    "PASSWORD_RESET_FRONTEND_URL",
+    "http://localhost:3000/reset-password",
+)
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "Product And Order Management API",
@@ -199,20 +208,7 @@ X_FRAME_OPTIONS = "DENY"
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_BROWSER_XSS_FILTER = True
 
-if ENVIRONMENT == "production":
-    SECURE_SSL_REDIRECT = get_bool_env("SECURE_SSL_REDIRECT", True)
-    SESSION_COOKIE_SECURE = True
-    CSRF_COOKIE_SECURE = True
-    SECURE_HSTS_SECONDS = int(os.getenv("SECURE_HSTS_SECONDS", "31536000"))
-    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
-    SECURE_HSTS_PRELOAD = True
-else:
-    SECURE_SSL_REDIRECT = False
-    SESSION_COOKIE_SECURE = False
-    CSRF_COOKIE_SECURE = False
-    SECURE_HSTS_SECONDS = 0
-
-if "test" in sys.argv:
+if IS_TEST_RUN:
     PASSWORD_HASHERS = [
         "django.contrib.auth.hashers.MD5PasswordHasher",
     ]

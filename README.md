@@ -35,7 +35,7 @@ Django REST Framework API for authentication, user administration, products, and
 - Order cancellation with stock restoration rules
 
 ### Platform Features
-- Environment-based settings for development and production
+- Standard Django settings package with environment-specific modules for development, staging, and production
 - Custom exception handler with a consistent response envelope
 - Swagger UI and OpenAPI schema generation with drf-spectacular
 - Docker, PostgreSQL, Redis, and Nginx configuration
@@ -86,6 +86,24 @@ python manage.py runserver
 ```
 
 The API will be available at `http://localhost:8000`.
+
+Settings are selected by `ENVIRONMENT` while the project entrypoints continue to use `config.settings`:
+
+```bash
+ENVIRONMENT=development python manage.py runserver
+ENVIRONMENT=staging python manage.py check
+ENVIRONMENT=production python manage.py check
+```
+
+Supported environments:
+- `development`
+- `staging`
+- `production`
+
+Environment notes:
+- `development` includes local-safe defaults for `DEBUG`, hosts, and trusted origins.
+- `staging` and `production` require explicit `SECRET_KEY` and `ALLOWED_HOSTS`.
+- Django test runs still use test-specific overrides such as locmem cache, in-memory email, fast password hashing, and disabled migrations.
 
 ### Docker
 
@@ -199,6 +217,14 @@ Run with SQLite if PostgreSQL is unavailable locally:
 DB_ENGINE=django.db.backends.sqlite3 .venv/bin/python manage.py test
 ```
 
+Validate the environment modules with SQLite:
+
+```bash
+ENVIRONMENT=development DB_ENGINE=django.db.backends.sqlite3 .venv/bin/python manage.py check
+ENVIRONMENT=staging DB_ENGINE=django.db.backends.sqlite3 SECRET_KEY=staging-secret ALLOWED_HOSTS=staging.example.com .venv/bin/python manage.py check
+ENVIRONMENT=production DB_ENGINE=django.db.backends.sqlite3 SECRET_KEY=production-secret ALLOWED_HOSTS=api.example.com .venv/bin/python manage.py check
+```
+
 Coverage command:
 
 ```bash
@@ -218,6 +244,7 @@ DB_PORT=5433 \
 - All resource IDs are UUIDs.
 - `created_at` and `updated_at` are stored as Unix timestamp integers.
 - Deletes are soft deletes through the shared base model.
+- Settings are organized under [config/settings](/Users/ztlab78/Desktop/KRA-KPI/Q4-2025-2026/product-and-order-management/config/settings) and selected by `ENVIRONMENT`.
 - Public sign-up only creates `user` accounts. Role changes are handled through admin user management.
 - Forgot-password emails use `PASSWORD_RESET_FRONTEND_URL` and `DEFAULT_FROM_EMAIL`.
-- Full endpoint details and examples are in [API_DOCUMENTATION.md](/Users/ztlab78/Desktop/KRA-KPI/Q4-2025-2026/product_and_order_management/API_DOCUMENTATION.md).
+- Full endpoint details and examples are in [API_DOCUMENTATION.md](/Users/ztlab78/Desktop/KRA-KPI/Q4-2025-2026/product-and-order-management/API_DOCUMENTATION.md).

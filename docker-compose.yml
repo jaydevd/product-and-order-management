@@ -6,39 +6,39 @@ services:
       - .env
     environment:
       ENVIRONMENT: development
-      DB_NAME: products_and_orders
-      DB_USER: ztlab78
-      DB_PASSWORD: ztlab@78
-      DB_HOST: db
-      DB_PORT: 5432
+      # DB_NAME: products_and_orders
+      # DB_USER: ztlab78
+      # DB_PASSWORD: ztlab@78
+      # DB_HOST: db
+      # DB_PORT: 5432
     volumes:
       - .:/app
     ports:
       - "8000:8000"
     depends_on:
-      db:
-        condition: service_healthy
+      # db:
+      #   condition: service_healthy
       redis:
         condition: service_started
 
-  db:
-    image: postgres:15
-    container_name: postgres_db
-    restart: always
-    platform: linux/amd64
-    environment:
-      POSTGRES_DB: products_and_orders
-      POSTGRES_USER: ztlab78
-      POSTGRES_PASSWORD: ztlab@78
-    ports:
-      - "5433:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ztlab78 -d products_and_orders"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
+  # db:
+  #   image: postgres:15
+  #   container_name: postgres_db
+  #   restart: always
+  #   platform: linux/amd64
+  #   environment:
+  #     POSTGRES_DB: products_and_orders
+  #     POSTGRES_USER: ztlab78
+  #     POSTGRES_PASSWORD: ztlab@78
+  #   ports:
+  #     - "5433:5432"
+  #   volumes:
+  #     - postgres_data:/var/lib/postgresql/data
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "pg_isready -U ztlab78 -d products_and_orders"]
+  #     interval: 5s
+  #     timeout: 5s
+  #     retries: 10
 
   redis:
     image: redis:7
@@ -54,5 +54,5 @@ services:
     depends_on:
       - web
       
-volumes:
-  postgres_data:
+# volumes:
+#   postgres_data:

@@ -1,0 +1,84 @@
+Name                                                                                     Stmts   Miss  Cover   Missing
+----------------------------------------------------------------------------------------------------------------------
+common/__init__.py                                                                           0      0   100%
+common/emailing.py                                                                          11      0   100%
+common/models.py                                                                            35      3    91%   17, 52, 59
+common/pagination.py                                                                         7      0   100%
+common/responses.py                                                                         11      2    82%   13, 28
+common/swagger.py                                                                           31      4    87%   11, 15-17
+common/views.py                                                                             11      0   100%
+config/__init__.py                                                                           0      0   100%
+config/asgi.py                                                                               4      4     0%   10-16
+config/exceptions.py                                                                        32      5    84%   15, 22-23, 52, 54
+config/settings/__init__.py                                                                 14      3    79%   17-19
+config/settings/base.py                                                                     74      2    97%   34, 146
+config/settings/development.py                                                              14      0   100%
+config/settings/production.py                                                               19     19     0%   1-29
+config/settings/staging.py                                                                  19     19     0%   1-29
+config/urls.py                                                                               5      0   100%
+config/wsgi.py                                                                               4      4     0%   10-16
+manage.py                                                                                   11      2    82%   12-13
+orders/__init__.py                                                                           0      0   100%
+orders/admin.py                                                                             29      4    86%   47-49, 53
+orders/apps.py                                                                               4      0   100%
+orders/emailing.py                                                                          25      1    96%   56
+orders/filters.py                                                                           10      0   100%
+orders/migrations/0001_initial.py                                                            9      9     0%   3-19
+orders/migrations/0002_convert_timestamps_to_unix.py                                        24     24     0%   3-43
+orders/migrations/0003_orderitem_soft_delete_fields.py                                       5      5     0%   1-11
+orders/migrations/0004_alter_order_created_at_alter_order_updated_at_and_more.py             5      5     0%   1-11
+orders/migrations/0005_alter_order_total_price_alter_orderitem_price.py                      6      6     0%   3-14
+orders/migrations/0006_refactor_order_items_to_json.py                                      38     38     0%   1-75
+orders/migrations/0007_restore_orderitem_table.py                                           95     95     0%   1-185
+orders/migrations/0008_remove_legacy_order_items_column.py                                  26     26     0%   1-46
+orders/migrations/__init__.py                                                                0      0   100%
+orders/models.py                                                                            41      3    93%   12, 52, 94
+orders/serializers.py                                                                      145     11    92%   95, 127, 144, 160, 164, 170, 172, 197, 199, 206, 226
+orders/tests.py                                                                            231      0   100%
+orders/urls.py                                                                               7      0   100%
+orders/views.py                                                                            135      9    93%   457, 506, 513, 518, 544, 549, 560, 583-585
+products/__init__.py                                                                         0      0   100%
+products/admin.py                                                                           16      0   100%
+products/apps.py                                                                             4      0   100%
+products/cache_utils.py                                                                     61     32    48%   46-68, 77-98, 114-117, 127-128
+products/filters.py                                                                         10      0   100%
+products/migrations/0001_initial.py                                                          8      8     0%   3-16
+products/migrations/0002_convert_timestamps_to_unix.py                                      27     27     0%   3-46
+products/migrations/0003_alter_product_created_at_alter_product_updated_at_and_more.py       5      5     0%   1-11
+products/migrations/0004_alter_product_price.py                                              6      6     0%   3-14
+products/migrations/__init__.py                                                              0      0   100%
+products/models.py                                                                          29      3    90%   10, 23, 60
+products/permissions.py                                                                     18      1    94%   10
+products/serializers.py                                                                     52      2    96%   42, 48
+products/tests.py                                                                          154      0   100%
+products/urls.py                                                                             8      0   100%
+products/views.py                                                                          159     36    77%   296, 310-311, 326-329, 333-336, 340-350, 533, 541-546, 555, 574-576, 587-592, 603-608, 618-623
+shopping/__init__.py                                                                         0      0   100%
+shopping/admin.py                                                                           12      0   100%
+shopping/apps.py                                                                             4      0   100%
+shopping/migrations/0001_initial.py                                                          9      9     0%   3-20
+shopping/migrations/__init__.py                                                              0      0   100%
+shopping/models.py                                                                          25      2    92%   30, 52
+shopping/serializers.py                                                                     59     10    83%   35, 37, 67, 71-74, 84-86
+shopping/tests.py                                                                          118      0   100%
+shopping/urls.py                                                                             4      0   100%
+shopping/views.py                                                                          141     29    79%   248-256, 259-261, 264-269, 372, 380, 389-394, 401, 405-410, 519-520, 523-528, 589, 593-598
+user/__init__.py                                                                             0      0   100%
+user/admin.py                                                                               12      0   100%
+user/apps.py                                                                                 4      0   100%
+user/emailing.py                                                                            12      0   100%
+user/migrations/0001_initial.py                                                              6      6     0%   3-14
+user/migrations/0002_alter_user_access_token_alter_user_refresh_token.py                     4      4     0%   3-12
+user/migrations/0003_remove_user_access_token_remove_user_refresh_token_and_more.py          5      5     0%   3-14
+user/migrations/0004_user_role.py                                                            4      4     0%   3-12
+user/migrations/0005_convert_timestamps_to_unix.py                                          23     23     0%   3-41
+user/migrations/0006_alter_user_created_at_alter_user_updated_at.py                          5      5     0%   1-11
+user/migrations/__init__.py                                                                  0      0   100%
+user/models.py                                                                              40      6    85%   9, 19, 28-32
+user/permissions.py                                                                         26      7    73%   22, 32, 46, 56, 60-63
+user/serializers.py                                                                        167     16    90%   56, 101-104, 124, 126, 130-131, 140-145, 214-219, 247
+user/tests.py                                                                              206     14    93%   92-98, 114-120
+user/urls.py                                                                                 4      0   100%
+user/views.py                                                                              165     17    90%   448, 452-453, 457-460, 464-467, 769, 771, 773, 785-787
+----------------------------------------------------------------------------------------------------------------------
+TOTAL                                                                                     2749    580    79%

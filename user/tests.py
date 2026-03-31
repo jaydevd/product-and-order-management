@@ -388,6 +388,63 @@ class UserApiTests(APITestCase):
         self.assertEqual(ascending_response.data["data"]["items"][0]["email"], "aaa@example.com")
         self.assertEqual(descending_response.data["data"]["items"][0]["email"], "user@example.com")
 
+    def test_admin_user_list_searches_by_email_first_name_and_last_name(self):
+        searchable_user = User.objects.create_user(
+            email="riya.shah@example.com",
+            password="SearchPass123!",
+            first_name="Riya",
+            last_name="Shah",
+            role=Role.USER,
+        )
+        self.client.force_authenticate(self.admin)
+
+        email_response = self.client.get("/user/users/?search=riya.shah")
+        first_name_response = self.client.get("/user/users/?search=riya")
+        last_name_response = self.client.get("/user/users/?search=shah")
+
+        self.assertEqual(email_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(first_name_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(last_name_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(email_response.data["data"]["pagination"]["total_items"], 1)
+        self.assertEqual(first_name_response.data["data"]["pagination"]["total_items"], 1)
+        self.assertEqual(last_name_response.data["data"]["pagination"]["total_items"], 1)
+        self.assertEqual(email_response.data["data"]["items"][0]["id"], str(searchable_user.id))
+        self.assertEqual(first_name_response.data["data"]["items"][0]["id"], str(searchable_user.id))
+        self.assertEqual(last_name_response.data["data"]["items"][0]["id"], str(searchable_user.id))
+
+    def test_admin_user_list_search_combines_with_role_and_is_active_filters(self):
+        matching_user = User.objects.create_user(
+            email="asha.user@example.com",
+            password="SearchPass123!",
+            first_name="Asha",
+            last_name="Patel",
+            role=Role.USER,
+            is_active=True,
+        )
+        User.objects.create_user(
+            email="asha.manager@example.com",
+            password="SearchPass123!",
+            first_name="Asha",
+            last_name="Manager",
+            role=Role.MANAGER,
+            is_active=True,
+        )
+        User.objects.create_user(
+            email="inactive.asha@example.com",
+            password="SearchPass123!",
+            first_name="Asha",
+            last_name="Inactive",
+            role=Role.USER,
+            is_active=False,
+        )
+        self.client.force_authenticate(self.admin)
+
+        response = self.client.get("/user/users/?search=asha&role=user&is_active=true")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["data"]["pagination"]["total_items"], 1)
+        self.assertEqual(response.data["data"]["items"][0]["id"], str(matching_user.id))
+
     def test_admin_can_update_another_user(self):
         self.client.force_authenticate(self.admin)
 

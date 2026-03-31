@@ -28,7 +28,7 @@ This file is the concise route index for the current codebase.
 Supported list filters:
 - `role`
 - `is_active`
-- `search`
+- `search` (email, first name, or last name)
 - `ordering`
 - `page`
 - `page_size`

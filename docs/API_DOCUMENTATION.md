@@ -330,7 +330,8 @@ GET /products/?category=3d2d5a9a-1111-4c11-9999-1d5f61234567&min_price=100&max_p
       "product": "b94a1c5d-2222-4a6e-aaaa-8fa761234567",
       "quantity": 2
     }
-  ]
+  ],
+  "payment_method": "razorpay"
 }
 ```
 
@@ -340,7 +341,9 @@ Behavior:
 - Deducts product stock.
 - Sets `is_available` to `false` when stock reaches zero.
 - Calculates `total_amount` server-side.
-- Stores item-level order data inside `Order.items` as lean JSON using `product_id`, `quantity`, `price`, and timestamps.
+- Creates a payment record for every order.
+- `payment_method=razorpay` keeps the order `pending` until the payment is captured.
+- `payment_method=pay_on_delivery` confirms the order immediately and skips Razorpay checkout.
 
 ### Order Filters
 
@@ -373,6 +376,26 @@ Allowed transitions:
 - `shipped -> delivered`
 
 Any transition to `cancelled` is rejected by the status serializer. Orders must be cancelled through `POST /orders/<uuid:pk>/cancel/`.
+
+## Payments
+
+- `GET /payments/orders/<uuid:order_id>/`
+- `POST /payments/orders/<uuid:order_id>/checkout/`
+- `POST /payments/orders/<uuid:order_id>/confirm/`
+- `POST /payments/orders/<uuid:order_id>/refund/`
+- `POST /payments/webhooks/razorpay/`
+
+Razorpay checkout flow:
+- Create the order with `payment_method=razorpay`.
+- Call `POST /payments/orders/<order_id>/checkout/` to get `key_id`, `razorpay_order_id`, amount, and currency.
+- Complete client-side checkout.
+- Call `POST /payments/orders/<order_id>/confirm/` with `razorpay_payment_id`, `razorpay_order_id`, and `razorpay_signature`.
+- Razorpay webhooks reconcile payment/refund state and keep local transactions in sync.
+
+Refund behavior:
+- Cancelling a captured Razorpay order triggers a refund attempt.
+- Admins can create manual refunds for paid Razorpay orders through `/payments/orders/<order_id>/refund/`.
+- Pay-on-delivery orders do not create provider refunds.
 
 ## Query Optimization
 
@@ -549,14 +572,15 @@ Content-Type: application/json
 {
     "items": [
         {
-            "product_id": "product_id_1",
+            "product": "product_id_1",
             "quantity": 2
         },
         {
-            "product_id": "product_id_2",
+            "product": "product_id_2",
             "quantity": 1
         }
-    ]
+    ],
+    "payment_method": "razorpay"
 }
 ```
 
@@ -566,18 +590,35 @@ Content-Type: application/json
 - Product must be available
 - Stock must be sufficient
 - User is automatically set to authenticated user
+- `payment_method` must be `razorpay` or `pay_on_delivery`
 
 **Response (201 Created):**
 ```json
 {
-    "id": "550e8400-e29b-41d4-a716-446655440001",
-    "user": "user_id",
-    "user_email": "user@example.com",
-    "status": "pending",
-    "items": [...],
-    "total_price": "2599.98",
-    "created_at": 1739735400,
-    "updated_at": 1739735400
+    "status": 201,
+    "message": "Order created successfully.",
+    "data": {
+        "id": "550e8400-e29b-41d4-a716-446655440001",
+        "user_id": "user_id",
+        "user_email": "user@example.com",
+        "status": "pending",
+        "items": [...],
+        "payment": {
+            "provider": "razorpay",
+            "payment_method": "razorpay",
+            "status": "pending",
+            "amount": "2599.98",
+            "paid_amount": "0.00",
+            "refunded_amount": "0.00",
+            "currency": "INR",
+            "receipt": "order_550e8400-e29b-41d4-a716-446655440001",
+            "provider_order_id": null,
+            "checkout_required": true
+        },
+        "total_amount": "2599.98",
+        "created_at": 1739735400,
+        "updated_at": 1739735400
+    }
 }
 ```
 
@@ -618,6 +659,39 @@ cancelled -> (no transitions)
 #### Cancel Order
 ```bash
 POST /api/orders/{id}/cancel/
+```
+
+#### Payment Checkout
+```bash
+POST /payments/orders/{id}/checkout/
+```
+
+Response includes:
+- `key_id`
+- `razorpay_order_id`
+- `amount`
+- `currency`
+
+#### Payment Confirm
+```bash
+POST /payments/orders/{id}/confirm/
+Content-Type: application/json
+
+{
+    "razorpay_payment_id": "pay_xxx",
+    "razorpay_order_id": "order_xxx",
+    "razorpay_signature": "signature_xxx"
+}
+```
+
+#### Manual Refund
+```bash
+POST /payments/orders/{id}/refund/
+Content-Type: application/json
+
+{
+    "reason": "miscellaneous"
+}
 ```
 
 **Rules:**

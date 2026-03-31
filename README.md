@@ -29,10 +29,16 @@ Django REST Framework API for authentication, user administration, products, and
 
 ### Order API
 - Create orders with nested items
+- Choose `razorpay` or `pay_on_delivery` during order creation
 - Role-scoped order listing
 - Order detail with related product and category data
 - Dedicated order status update endpoint
-- Order cancellation with stock restoration rules
+- Order cancellation with stock restoration and payment-aware refund rules
+
+### Payments API
+- Dedicated payment app for Razorpay checkout, payment confirmation, refunds, and webhook reconciliation
+- Test/live Razorpay configuration driven entirely by environment variables
+- Per-order payment summary, transaction attempts, and refund history
 
 ### Platform Features
 - Standard Django settings package with environment-specific modules for development, staging, and production
@@ -160,6 +166,17 @@ Available services:
 - `PATCH /orders/<uuid:pk>/status/` for lifecycle updates (`pending -> confirmed -> shipped -> delivered`)
 - `POST /orders/<uuid:pk>/cancel/` as the only way to cancel an order
 
+Order creation now requires `payment_method` with one of:
+- `razorpay`
+- `pay_on_delivery`
+
+### Payments
+- `GET /payments/orders/<uuid:order_id>/`
+- `POST /payments/orders/<uuid:order_id>/checkout/`
+- `POST /payments/orders/<uuid:order_id>/confirm/`
+- `POST /payments/orders/<uuid:order_id>/refund/`
+- `POST /payments/webhooks/razorpay/`
+
 ### Shopping
 - `GET /shopping/cart/`
 - `POST /shopping/cart/`
@@ -214,15 +231,15 @@ Run the suite:
 Run with SQLite if PostgreSQL is unavailable locally:
 
 ```bash
-DB_ENGINE=django.db.backends.sqlite3 .venv/bin/python manage.py test
+DATABASE_URL=sqlite:///db.sqlite3 .venv/bin/python manage.py test
 ```
 
 Validate the environment modules with SQLite:
 
 ```bash
-ENVIRONMENT=development DB_ENGINE=django.db.backends.sqlite3 .venv/bin/python manage.py check
-ENVIRONMENT=staging DB_ENGINE=django.db.backends.sqlite3 SECRET_KEY=staging-secret ALLOWED_HOSTS=staging.example.com .venv/bin/python manage.py check
-ENVIRONMENT=production DB_ENGINE=django.db.backends.sqlite3 SECRET_KEY=production-secret ALLOWED_HOSTS=api.example.com .venv/bin/python manage.py check
+ENVIRONMENT=development DATABASE_URL=sqlite:///db.sqlite3 .venv/bin/python manage.py check
+ENVIRONMENT=staging DATABASE_URL=sqlite:///db.sqlite3 SECRET_KEY=staging-secret ALLOWED_HOSTS=staging.example.com .venv/bin/python manage.py check
+ENVIRONMENT=production DATABASE_URL=sqlite:///db.sqlite3 SECRET_KEY=production-secret ALLOWED_HOSTS=api.example.com RAZORPAY_KEY_ID=rzp_live_key RAZORPAY_KEY_SECRET=live_secret RAZORPAY_WEBHOOK_SECRET=webhook_secret .venv/bin/python manage.py check
 ```
 
 Coverage command:

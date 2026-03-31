@@ -22,6 +22,8 @@ from common.views import ResponseEnvelopeMixin
 from orders.emailing import send_order_status_email
 from orders.filters import OrderFilter
 from orders.models import Order, OrderItem, OrderStatus
+from payments.models import PaymentMethod, PaymentOrderStatus
+from payments.services import RefundService
 from orders.serializers import (
     OrderCreateSerializer,
     OrderDetailSerializer,
@@ -458,7 +460,7 @@ class OrderViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
 
         item_queryset = OrderItem.objects.filter(is_deleted=False).order_by("-created_at")
         queryset = (
-            Order.objects.select_related("user")
+            Order.objects.select_related("user", "payment_order")
             .prefetch_related(Prefetch("items", queryset=item_queryset, to_attr="prefetched_active_items"))
             .annotate(active_item_count=Count("items", filter=Q(items__is_deleted=False), distinct=True))
             .order_by("-created_at")
@@ -561,6 +563,18 @@ class OrderViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
                 product.stock += item.quantity
                 product.is_available = True
                 product.save(update_fields=["stock", "is_available", "updated_at"])
+
+            payment_order = getattr(order, "payment_order", None)
+            if (
+                payment_order
+                and payment_order.payment_method == PaymentMethod.RAZORPAY
+                and payment_order.status in {PaymentOrderStatus.CAPTURED, PaymentOrderStatus.PARTIALLY_REFUNDED}
+            ):
+                RefundService().refund_order(order, "order_cancelled", actor=request.user)
+                payment_order.refresh_from_db()
+            elif payment_order:
+                payment_order.status = PaymentOrderStatus.CANCELLED
+                payment_order.save(update_fields=["status", "updated_at"])
 
             order.status = OrderStatus.CANCELLED
             timeline = list(order.status_timeline or [])

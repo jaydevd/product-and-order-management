@@ -6,7 +6,8 @@ from rest_framework import status
 from rest_framework.test import APIRequestFactory, APITestCase
 
 from orders.models import Order, OrderItem, OrderStatus
-from orders.serializers import OrderCreateSerializer
+from orders.serializers import OrderCreateSerializer, OrderStatusUpdateSerializer
+from payments.models import PaymentMethod, PaymentOrder, PaymentOrderStatus
 from products.models import Product, ProductCategory
 from user.models import Role, User
 
@@ -66,7 +67,10 @@ class OrderApiTests(APITestCase):
         self.client.force_authenticate(self.user)
         response = self.client.post(
             "/orders/",
-            {"items": [{"product": str(self.secondary_product.id), "quantity": 2}]},
+            {
+                "items": [{"product": str(self.secondary_product.id), "quantity": 2}],
+                "payment_method": PaymentMethod.RAZORPAY,
+            },
             format="json",
         )
 
@@ -75,6 +79,25 @@ class OrderApiTests(APITestCase):
         self.assertEqual(self.secondary_product.stock, 13)
         self.assertEqual(response.data["data"]["items"][0]["product"]["name"], "Headphones")
         self.assertIn("timeline", response.data["data"])
+        self.assertEqual(response.data["data"]["payment"]["payment_method"], PaymentMethod.RAZORPAY)
+
+    def test_user_can_create_pay_on_delivery_order_and_it_is_confirmed(self):
+        self.client.force_authenticate(self.user)
+
+        response = self.client.post(
+            "/orders/",
+            {
+                "items": [{"product": str(self.secondary_product.id), "quantity": 1}],
+                "payment_method": PaymentMethod.PAY_ON_DELIVERY,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["data"]["status"], OrderStatus.CONFIRMED)
+        self.assertEqual(response.data["data"]["payment"]["payment_method"], PaymentMethod.PAY_ON_DELIVERY)
+        self.assertEqual(response.data["data"]["payment"]["status"], PaymentOrderStatus.PAY_ON_DELIVERY)
+        self.assertEqual(response.data["data"]["timeline"][-1]["status"], OrderStatus.CONFIRMED)
 
     def test_user_sees_only_own_orders_and_list_excludes_status_display(self):
         Order.objects.create(
@@ -434,7 +457,7 @@ class OrderSerializerTests(APITestCase):
         request = self.factory.post("/orders/", {}, format="json")
         request.user = self.user
         serializer = OrderCreateSerializer(
-            data={"items": [{"product": str(self.product.id), "quantity": 1}]},
+            data={"items": [{"product": str(self.product.id), "quantity": 1}], "payment_method": PaymentMethod.RAZORPAY},
             context={"request": request},
         )
 
@@ -443,3 +466,23 @@ class OrderSerializerTests(APITestCase):
         with patch("orders.serializers.OrderItem.objects.create", side_effect=RuntimeError("boom")):
             with self.assertRaises(RuntimeError):
                 serializer.save()
+
+    def test_pending_razorpay_order_cannot_be_confirmed_until_payment_is_captured(self):
+        order = Order.objects.create(
+            user=self.user,
+            status=OrderStatus.PENDING,
+            total_amount=Decimal("49.99"),
+            status_timeline=[{"status": OrderStatus.PENDING, "timestamp": 1773662442}],
+        )
+        PaymentOrder.objects.create(
+            order=order,
+            provider=PaymentMethod.RAZORPAY,
+            payment_method=PaymentMethod.RAZORPAY,
+            status=PaymentOrderStatus.PENDING,
+            amount=Decimal("49.99"),
+            currency="INR",
+            receipt=f"order_{order.id}",
+        )
+        serializer = OrderStatusUpdateSerializer(instance=order, data={"status": OrderStatus.CONFIRMED}, partial=True)
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("status", serializer.errors)

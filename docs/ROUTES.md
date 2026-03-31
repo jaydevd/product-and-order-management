@@ -107,8 +107,27 @@ Use `/orders/<uuid:pk>/cancel/` to cancel an order. `cancelled` is not allowed v
 
 Order detail notes:
 - detail/create/status responses include embedded `items` plus `timeline`
+- detail/create/list responses include a `payment` summary block
 - list responses do not include `status_display`
 - amounts use `total_amount`
+
+Order create body now includes:
+- `items`
+- `payment_method` with `razorpay` or `pay_on_delivery`
+
+Behavior:
+- `razorpay` orders stay `pending` until payment capture
+- `pay_on_delivery` orders are confirmed immediately on creation
+
+## Payments
+
+| Endpoint | Method | Auth | Permission |
+|----------|--------|------|------------|
+| `/payments/orders/<uuid:order_id>/` | `GET` | Yes | Owner, Admin, Manager |
+| `/payments/orders/<uuid:order_id>/checkout/` | `POST` | Yes | Owner |
+| `/payments/orders/<uuid:order_id>/confirm/` | `POST` | Yes | Owner |
+| `/payments/orders/<uuid:order_id>/refund/` | `POST` | Yes | Admin |
+| `/payments/webhooks/razorpay/` | `POST` | No | Razorpay signature validation |
 
 ## Shopping
 

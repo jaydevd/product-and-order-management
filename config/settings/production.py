@@ -10,6 +10,13 @@ SECRET_KEY = os.getenv("SECRET_KEY")
 if not SECRET_KEY:
     raise ImproperlyConfigured("SECRET_KEY must be set when ENVIRONMENT=production.")
 
+if not os.getenv("RAZORPAY_KEY_ID"):
+    raise ImproperlyConfigured("RAZORPAY_KEY_ID must be set when ENVIRONMENT=production.")
+if not os.getenv("RAZORPAY_KEY_SECRET"):
+    raise ImproperlyConfigured("RAZORPAY_KEY_SECRET must be set when ENVIRONMENT=production.")
+if not os.getenv("RAZORPAY_WEBHOOK_SECRET"):
+    raise ImproperlyConfigured("RAZORPAY_WEBHOOK_SECRET must be set when ENVIRONMENT=production.")
+
 ALLOWED_HOSTS = get_list_env("ALLOWED_HOSTS")
 if not ALLOWED_HOSTS:
     raise ImproperlyConfigured("ALLOWED_HOSTS must be set when ENVIRONMENT=production.")

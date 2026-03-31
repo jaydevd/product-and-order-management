@@ -23,6 +23,13 @@ Before deploying to production, ensure the following environment variables are p
 - [ ] `DATABASE_URL`: Ensure your production database connection string is properly configured (e.g., pointing to your Neon PostgreSQL instance).
 - [ ] `REDIS_URL`: Connection string for your Redis cache and message broker (e.g., `redis://redis_host:6379/1`).
 
+### Razorpay
+- [ ] `RAZORPAY_KEY_ID`: Live key id for production.
+- [ ] `RAZORPAY_KEY_SECRET`: Live key secret for production.
+- [ ] `RAZORPAY_WEBHOOK_SECRET`: Secret used to validate Razorpay webhooks.
+- [ ] `RAZORPAY_CURRENCY=INR` unless you intentionally support a different currency.
+- [ ] Development and staging should use Razorpay test credentials.
+
 ### Email/SMTP Settings
 - [ ] `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`: Ensure these are configured properly to allow the system to send emails (e.g., for password resets).
 

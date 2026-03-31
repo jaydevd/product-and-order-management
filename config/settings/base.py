@@ -69,6 +69,7 @@ INSTALLED_APPS = [
     "products",
     "orders",
     "shopping",
+    "payments",
 ]
 
 MIDDLEWARE = [
@@ -105,11 +106,14 @@ ASGI_APPLICATION = "config.asgi.application"
 
 database_engine = os.getenv("DB_ENGINE", "django.db.backends.postgresql")
 
+database_url = os.environ.get("DATABASE_URL")
+ssl_required = bool(database_url and database_url.startswith(("postgres://", "postgresql://", "postgis://")))
+
 DATABASES = {
     "default": dj_database_url.config(
-        default=os.environ.get("DATABASE_URL"),
+        default=database_url,
         conn_max_age=600,
-        ssl_require=True
+        ssl_require=ssl_required,
     )
 }
 
@@ -188,6 +192,13 @@ PASSWORD_RESET_FRONTEND_URL = os.getenv(
     "PASSWORD_RESET_FRONTEND_URL",
     "http://localhost:3000/reset-password",
 )
+
+RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID", "")
+RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "")
+RAZORPAY_WEBHOOK_SECRET = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
+RAZORPAY_CURRENCY = os.getenv("RAZORPAY_CURRENCY", "INR")
+RAZORPAY_PAYMENT_CAPTURE = get_bool_env("RAZORPAY_PAYMENT_CAPTURE", True)
+RAZORPAY_API_BASE_URL = os.getenv("RAZORPAY_API_BASE_URL", "https://api.razorpay.com")
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "Product And Order Management API",

@@ -8,6 +8,9 @@ from rest_framework import serializers
 from common.models import get_unix_timestamp
 from orders.emailing import send_order_status_email
 from orders.models import Order, OrderItem, OrderStatus
+from payments.models import PaymentMethod, PaymentOrderStatus
+from payments.serializers import PaymentSummarySerializer
+from payments.services import PaymentService
 from products.models import Product
 from user.models import Role
 
@@ -72,6 +75,7 @@ class OrderListSerializer(serializers.ModelSerializer):
     user_id = serializers.UUIDField(source="user.id", format="hex_verbose", read_only=True)
     user_email = serializers.EmailField(source="user.email", read_only=True)
     item_count = serializers.SerializerMethodField()
+    payment = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -81,6 +85,7 @@ class OrderListSerializer(serializers.ModelSerializer):
             "user_email",
             "status",
             "item_count",
+            "payment",
             "total_amount",
             "created_at",
             "updated_at",
@@ -94,6 +99,13 @@ class OrderListSerializer(serializers.ModelSerializer):
             return obj.active_item_count
         return obj.items.filter(is_deleted=False).count()
 
+    @extend_schema_field(PaymentSummarySerializer)
+    def get_payment(self, obj):
+        payment_order = getattr(obj, "payment_order", None)
+        if not payment_order:
+            return None
+        return PaymentSummarySerializer(payment_order).data
+
 
 class OrderDetailSerializer(serializers.ModelSerializer):
     """Serialize the full order detail response with items and timeline."""
@@ -103,6 +115,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     user_email = serializers.EmailField(source="user.email", read_only=True)
     items = serializers.SerializerMethodField()
     timeline = serializers.SerializerMethodField()
+    payment = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -113,6 +126,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             "status",
             "items",
             "timeline",
+            "payment",
             "total_amount",
             "created_at",
             "updated_at",
@@ -148,11 +162,19 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             return []
         return obj.status_timeline
 
+    @extend_schema_field(PaymentSummarySerializer)
+    def get_payment(self, obj):
+        payment_order = getattr(obj, "payment_order", None)
+        if not payment_order:
+            return None
+        return PaymentSummarySerializer(payment_order).data
+
 
 class OrderCreateSerializer(serializers.Serializer):
     """Validate checkout payloads and create orders with immutable item snapshots."""
 
     items = OrderItemCreateSerializer(many=True)
+    payment_method = serializers.ChoiceField(choices=PaymentMethod.choices)
 
     def validate_items(self, value):
         """Ensure each submitted product is unique, available, and sufficiently stocked."""
@@ -177,6 +199,7 @@ class OrderCreateSerializer(serializers.Serializer):
     def create(self, validated_data):
         """Create an order, reserve stock, and persist item snapshot fields atomically."""
         items = validated_data["items"]
+        payment_method = validated_data["payment_method"]
         user = self.context["request"].user
 
         try:
@@ -221,6 +244,7 @@ class OrderCreateSerializer(serializers.Serializer):
 
                 order.total_amount = total_amount
                 order.save(update_fields=["total_amount", "updated_at"])
+                PaymentService().initialize_order_payment(order, payment_method)
                 return order
         except serializers.ValidationError:
             raise
@@ -242,6 +266,14 @@ class OrderStatusUpdateSerializer(serializers.ModelSerializer):
     def validate_status(self, value):
         """Reject status changes that violate the allowed transition graph."""
         order = self.instance
+        payment_order = getattr(order, "payment_order", None)
+        if (
+            value == OrderStatus.CONFIRMED
+            and payment_order
+            and payment_order.payment_method == PaymentMethod.RAZORPAY
+            and payment_order.status not in {PaymentOrderStatus.CAPTURED, PaymentOrderStatus.PARTIALLY_REFUNDED}
+        ):
+            raise serializers.ValidationError("This order cannot be confirmed until payment is captured.")
         if not self.is_valid_transition(order.status, value):
             raise serializers.ValidationError(
                 f"Cannot transition order from {order.get_status_display()} to {OrderStatus(value).label}."

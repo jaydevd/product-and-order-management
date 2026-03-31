@@ -201,7 +201,7 @@ Supported query parameters:
 - `page_size`
 - `role`
 - `is_active`
-- `search`
+- `search` (partial, case-insensitive match across `email`, `first_name`, and `last_name`)
 
 Example:
 

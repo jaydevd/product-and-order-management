@@ -755,6 +755,7 @@ class UserViewSet(
     retrieve_message = "User retrieved successfully."
     update_message = "User updated successfully."
     delete_message = "User deleted successfully."
+    search_fields = ("email", "first_name", "last_name")
     ordering_fields = ("email", "first_name", "last_name", "role", "is_active", "created_at", "updated_at")
     ordering = ("-created_at",)
 
@@ -763,14 +764,11 @@ class UserViewSet(
         queryset = User.objects.all().order_by("-created_at")
         role = self.request.query_params.get("role")
         is_active = self.request.query_params.get("is_active")
-        search = self.request.query_params.get("search")
 
         if role:
             queryset = queryset.filter(role=role)
         if is_active is not None:
             queryset = queryset.filter(is_active=is_active.lower() == "true")
-        if search:
-            queryset = queryset.filter(email__icontains=search)
         return queryset
 
     def list(self, request, *args, **kwargs):

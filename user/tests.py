@@ -42,6 +42,45 @@ class UserApiTests(APITestCase):
         self.assertEqual(response.data["status"], status.HTTP_400_BAD_REQUEST)
         self.assertIn("role", response.data["errors"])
 
+    def test_health_check_is_public_and_returns_ready_status(self):
+        response = self.client.get("/health/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["message"], "Health check passed.")
+        self.assertEqual(
+            response.data["data"],
+            {
+                "service": "ok",
+                "database": "ok",
+                "redis": "ok",
+            },
+        )
+
+    def test_health_check_returns_503_when_database_check_fails(self):
+        with patch("common.views.connections") as mocked_connections:
+            mocked_cursor = mocked_connections.__getitem__.return_value.cursor.return_value.__enter__.return_value
+            mocked_cursor.execute.side_effect = RuntimeError("Database unavailable")
+
+            response = self.client.get("/health/")
+
+        self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertEqual(response.data["message"], "Health check failed.")
+        self.assertEqual(response.data["data"]["service"], "degraded")
+        self.assertEqual(response.data["data"]["database"], "unavailable")
+        self.assertEqual(response.data["data"]["redis"], "ok")
+
+    def test_health_check_returns_503_when_redis_check_fails(self):
+        with patch("common.views.cache") as mocked_cache:
+            mocked_cache.set.side_effect = RuntimeError("Redis unavailable")
+
+            response = self.client.get("/health/")
+
+        self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertEqual(response.data["message"], "Health check failed.")
+        self.assertEqual(response.data["data"]["service"], "degraded")
+        self.assertEqual(response.data["data"]["database"], "ok")
+        self.assertEqual(response.data["data"]["redis"], "unavailable")
+
     def test_registration_success(self):
         payload = {
             "email": "registered@example.com",

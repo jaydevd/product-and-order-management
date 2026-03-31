@@ -7,7 +7,7 @@ from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 from unittest.mock import patch
 
-from user.models import Role, User
+from user.models import CityMaster, PincodeMaster, Role, StateMaster, User, UserAddress
 
 
 class UserApiTests(APITestCase):
@@ -27,6 +27,9 @@ class UserApiTests(APITestCase):
             last_name="User",
             role=Role.USER,
         )
+        self.state = StateMaster.objects.create(code="MH", name="Maharashtra")
+        self.city = CityMaster.objects.create(state=self.state, name="Mumbai")
+        self.pincode = PincodeMaster.objects.create(city=self.city, code="400001")
 
     def test_registration_forces_user_role(self):
         payload = {
@@ -119,19 +122,31 @@ class UserApiTests(APITestCase):
 
     def test_profile_retrieve_and_update(self):
         self.client.force_authenticate(self.user)
+        UserAddress.objects.create(
+            user=self.user,
+            label="home",
+            block_number="12A",
+            house_name="Sea View",
+            street_area="Marine Drive",
+            state=self.state,
+            city=self.city,
+            pincode=self.pincode,
+        )
 
         get_response = self.client.get("/user/auth/profile/")
         patch_response = self.client.patch(
             "/user/auth/profile/",
-            {"first_name": "Updated", "email": "updated@example.com"},
+            {"first_name": "Updated", "email": "updated@example.com", "primary_phone_number": "9876543210"},
             format="json",
         )
 
         self.assertEqual(get_response.status_code, status.HTTP_200_OK)
         self.assertEqual(get_response.data["data"]["id"], str(self.user.id))
         self.assertNotIn("role_display", get_response.data["data"])
+        self.assertEqual(len(get_response.data["data"]["addresses"]), 1)
         self.assertEqual(patch_response.status_code, status.HTTP_200_OK)
         self.assertEqual(patch_response.data["data"]["first_name"], "Updated")
+        self.assertEqual(patch_response.data["data"]["primary_phone_number"], "9876543210")
         self.assertNotIn("role_display", patch_response.data["data"])
         self.user.refresh_from_db()
         self.assertEqual(self.user.email, "updated@example.com")
@@ -157,6 +172,122 @@ class UserApiTests(APITestCase):
         self.assertEqual(str(self.user.id), response.data["data"]["id"])
         self.assertEqual(self.admin.email, "admin@example.com")
         self.assertEqual(self.admin.role, Role.ADMIN)
+
+    def test_profile_update_rejects_invalid_phone_number(self):
+        self.client.force_authenticate(self.user)
+
+        response = self.client.patch(
+            "/user/auth/profile/",
+            {"primary_phone_number": "12345"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("non_field_errors", response.data["errors"])
+
+    def test_profile_update_rejects_duplicate_primary_and_alternate_phone_numbers(self):
+        self.client.force_authenticate(self.user)
+
+        response = self.client.patch(
+            "/user/auth/profile/",
+            {
+                "primary_phone_number": "9876543210",
+                "alternate_phone_number": "9876543210",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            response.data["errors"]["alternate_phone_number"],
+            ["Alternate phone number must be different from primary phone number."],
+        )
+
+    def test_user_can_manage_own_addresses(self):
+        self.client.force_authenticate(self.user)
+
+        create_response = self.client.post(
+            "/user/addresses/",
+            {
+                "label": "work",
+                "block_number": "5B",
+                "house_name": "Business Tower",
+                "street_area": "BKC",
+                "state": str(self.state.id),
+                "city": str(self.city.id),
+                "pincode": str(self.pincode.id),
+            },
+            format="json",
+        )
+
+        self.assertEqual(create_response.status_code, status.HTTP_201_CREATED)
+        address_id = create_response.data["data"]["id"]
+        self.assertEqual(create_response.data["data"]["country_code"], "+91")
+
+        list_response = self.client.get("/user/addresses/")
+        self.assertEqual(list_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(list_response.data["data"]), 1)
+
+        patch_response = self.client.patch(
+            f"/user/addresses/{address_id}/",
+            {"label": "home"},
+            format="json",
+        )
+        self.assertEqual(patch_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_response.data["data"]["label"], "home")
+
+    def test_user_cannot_access_another_users_address(self):
+        other_address = UserAddress.objects.create(
+            user=self.admin,
+            label="office",
+            block_number="2",
+            house_name="Admin House",
+            street_area="Fort",
+            state=self.state,
+            city=self.city,
+            pincode=self.pincode,
+        )
+        self.client.force_authenticate(self.user)
+
+        response = self.client.get(f"/user/addresses/{other_address.id}/")
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_address_create_rejects_invalid_location_combination(self):
+        other_state = StateMaster.objects.create(code="KA", name="Karnataka")
+        other_city = CityMaster.objects.create(state=other_state, name="Bengaluru")
+        self.client.force_authenticate(self.user)
+
+        response = self.client.post(
+            "/user/addresses/",
+            {
+                "label": "home",
+                "block_number": "9",
+                "house_name": "Mismatch",
+                "street_area": "Street",
+                "state": str(self.state.id),
+                "city": str(other_city.id),
+                "pincode": str(self.pincode.id),
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("city", response.data["errors"])
+
+    def test_location_apis_return_states_cities_and_pincodes(self):
+        self.client.force_authenticate(self.user)
+
+        state_response = self.client.get("/user/location/states/")
+        city_response = self.client.get(f"/user/location/cities/?state={self.state.id}")
+        pincode_response = self.client.get(f"/user/location/pincodes/?city={self.city.id}")
+
+        self.assertEqual(state_response.status_code, status.HTTP_200_OK)
+        self.assertTrue(any(item["id"] == str(self.state.id) for item in state_response.data["data"]))
+        self.assertEqual(city_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(city_response.data["data"][0]["state"]["id"], str(self.state.id))
+        self.assertEqual(pincode_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(pincode_response.data["data"][0]["code"], "400001")
 
     def test_change_password(self):
         self.client.force_authenticate(self.user)

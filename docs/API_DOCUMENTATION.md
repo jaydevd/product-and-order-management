@@ -185,8 +185,54 @@ Updatable fields:
 - `email`
 - `first_name`
 - `last_name`
+- `primary_phone_number`
+- `alternate_phone_number`
 
 `role` is read-only on the profile endpoint.
+
+Phone number rules:
+- country code is always `+91`
+- stored number must contain exactly 10 digits
+- `alternate_phone_number` must differ from `primary_phone_number`
+
+The profile response also includes the authenticated user's saved addresses.
+
+### Saved Addresses
+
+- `GET /user/addresses/`
+- `POST /user/addresses/`
+- `GET /user/addresses/<uuid:address_id>/`
+- `PATCH /user/addresses/<uuid:address_id>/`
+- `DELETE /user/addresses/<uuid:address_id>/`
+
+Address payload shape:
+
+```json
+{
+  "label": "home",
+  "recipient_name": "Asha Patel",
+  "block_number": "12A",
+  "house_name": "Sea View",
+  "street_area": "Marine Drive",
+  "landmark": "Near station",
+  "state": "state-uuid",
+  "city": "city-uuid",
+  "pincode": "pincode-uuid"
+}
+```
+
+Address validation rules:
+- `city` must belong to the selected `state`
+- `pincode` must belong to the selected `city`
+- address responses include `country_code` with fixed value `+91`
+
+### Location Master Data
+
+- `GET /user/location/states/`
+- `GET /user/location/cities/?state=<state_id_or_code>`
+- `GET /user/location/pincodes/?city=<city_id>`
+
+These endpoints are intended for frontend dropdown menus.
 
 ## User Management
 
@@ -318,6 +364,62 @@ GET /products/?category=3d2d5a9a-1111-4c11-9999-1d5f61234567&min_price=100&max_p
 - Status update: manager or admin
 - Cancel: user can cancel own pending or confirmed order; admin can cancel any non-delivered order
 - Delete: admin only
+
+### Order Contact Data
+
+Order create requests now require valid phone and address data for that checkout.
+
+Use saved references when the user already has profile contact data:
+
+```json
+{
+  "items": [
+    {
+      "product": "product-uuid",
+      "quantity": 2
+    }
+  ],
+  "phone_type": "primary",
+  "address_id": "address-uuid"
+}
+```
+
+First-checkout seeding is supported only for missing user contact data:
+
+```json
+{
+  "items": [
+    {
+      "product": "product-uuid",
+      "quantity": 1
+    }
+  ],
+  "phone_number": "9876543210",
+  "address": {
+    "block_number": "21",
+    "house_name": "Green Residency",
+    "street_area": "Andheri East",
+    "landmark": "Metro Gate 2",
+    "state": "state-uuid",
+    "city": "city-uuid",
+    "pincode": "pincode-uuid"
+  }
+}
+```
+
+Checkout behavior:
+- if the user already has a saved phone number, use `phone_type`
+- if the user already has a saved address, use `address_id`
+- if the user is missing a phone number, submitted `phone_number` is saved as `primary_phone_number`
+- if the user is missing an address, submitted `address` is saved as the first `UserAddress`
+- seeded addresses created from checkout always keep `label` blank
+- the final `contact_phone_number` and `delivery_address` are snapshotted onto the order and do not change later
+
+Order detail responses include:
+- `contact_phone_number`
+- `delivery_address`
+
+Order list responses intentionally omit those contact snapshot fields.
 
 ### Create Order Example
 

@@ -2,6 +2,7 @@ import logging
 from decimal import Decimal
 
 from django.db import transaction
+from django.core.exceptions import ValidationError as DjangoValidationError
 from drf_spectacular.utils import extend_schema_field, inline_serializer
 from rest_framework import serializers
 
@@ -9,7 +10,9 @@ from common.models import get_unix_timestamp
 from orders.emailing import send_order_status_email
 from orders.models import Order, OrderItem, OrderStatus
 from products.models import Product
-from user.models import Role
+from user.models import Role, UserAddress
+from user.serializers import OrderAddressSeedSerializer, UserAddressReadSerializer
+from user.validators import INDIA_COUNTRY_CODE, phone_number_validator
 
 
 logger = logging.getLogger(__name__)
@@ -103,6 +106,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     user_email = serializers.EmailField(source="user.email", read_only=True)
     items = serializers.SerializerMethodField()
     timeline = serializers.SerializerMethodField()
+    delivery_address = serializers.JSONField(read_only=True)
 
     class Meta:
         model = Order
@@ -110,6 +114,8 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             "id",
             "user_id",
             "user_email",
+            "contact_phone_number",
+            "delivery_address",
             "status",
             "items",
             "timeline",
@@ -153,6 +159,10 @@ class OrderCreateSerializer(serializers.Serializer):
     """Validate checkout payloads and create orders with immutable item snapshots."""
 
     items = OrderItemCreateSerializer(many=True)
+    phone_type = serializers.ChoiceField(choices=("primary", "alternate"), required=False)
+    address_id = serializers.UUIDField(required=False)
+    phone_number = serializers.CharField(required=False, allow_blank=False, max_length=10)
+    address = OrderAddressSeedSerializer(required=False)
 
     def validate_items(self, value):
         """Ensure each submitted product is unique, available, and sufficiently stocked."""
@@ -174,18 +184,98 @@ class OrderCreateSerializer(serializers.Serializer):
                 )
         return value
 
+    def validate(self, attrs):
+        user = self.context["request"].user
+        has_any_phone = bool(user.primary_phone_number or user.alternate_phone_number)
+        has_addresses = user.addresses.filter(is_deleted=False).exists()
+
+        phone_type = attrs.get("phone_type")
+        phone_number = attrs.get("phone_number")
+        address_id = attrs.get("address_id")
+        address = attrs.get("address")
+
+        if has_any_phone:
+            if not phone_type:
+                raise serializers.ValidationError({"phone_type": "Select a saved phone number for the order."})
+            if phone_number:
+                raise serializers.ValidationError(
+                    {"phone_number": "Use a saved phone selection when the user already has a phone number."}
+                )
+            selected_phone = user.primary_phone_number if phone_type == "primary" else user.alternate_phone_number
+            if not selected_phone:
+                raise serializers.ValidationError({"phone_type": "The selected phone type is not available on the user profile."})
+        else:
+            if phone_type:
+                raise serializers.ValidationError({"phone_type": "No saved phone number exists for this user yet."})
+            if not phone_number:
+                raise serializers.ValidationError({"phone_number": "Phone number is required to create an order."})
+            try:
+                phone_number_validator(phone_number)
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError({"phone_number": list(exc.messages)})
+            attrs["seed_phone_number"] = phone_number
+            attrs["selected_phone_number"] = phone_number
+
+        if has_addresses:
+            if not address_id:
+                raise serializers.ValidationError({"address_id": "Select a saved address for the order."})
+            if address:
+                raise serializers.ValidationError(
+                    {"address": "Use a saved address selection when the user already has an address."}
+                )
+            try:
+                selected_address = user.addresses.select_related("state", "city__state", "pincode__city__state").get(
+                    id=address_id,
+                    is_deleted=False,
+                )
+            except UserAddress.DoesNotExist:
+                raise serializers.ValidationError({"address_id": "Selected address was not found for this user."})
+            attrs["selected_address"] = selected_address
+        else:
+            if address_id:
+                raise serializers.ValidationError({"address_id": "No saved address exists for this user yet."})
+            if not address:
+                raise serializers.ValidationError({"address": "Address is required to create an order."})
+            attrs["seed_address_payload"] = {**address, "label": ""}
+
+        if has_any_phone and "selected_phone_number" not in attrs:
+            attrs["selected_phone_number"] = selected_phone
+
+        return attrs
+
+    @staticmethod
+    def _serialize_address_snapshot(address):
+        address_data = UserAddressReadSerializer(address).data
+        address_data["country_code"] = INDIA_COUNTRY_CODE
+        return address_data
+
     def create(self, validated_data):
         """Create an order, reserve stock, and persist item snapshot fields atomically."""
         items = validated_data["items"]
         user = self.context["request"].user
+        selected_phone_number = validated_data["selected_phone_number"]
 
         try:
             with transaction.atomic():
                 timestamp = get_unix_timestamp()
+                selected_address = validated_data.get("selected_address")
+
+                if "seed_phone_number" in validated_data and not user.primary_phone_number:
+                    user.primary_phone_number = validated_data["seed_phone_number"]
+                    user.save(update_fields=["primary_phone_number", "updated_at"])
+
+                if selected_address is None and "seed_address_payload" in validated_data:
+                    selected_address = UserAddress.objects.create(
+                        user=user,
+                        **validated_data["seed_address_payload"],
+                    )
+
                 order = Order.objects.create(
                     user=user,
                     status=OrderStatus.PENDING,
                     total_amount=Decimal("0.01"),
+                    contact_phone_number=selected_phone_number,
+                    delivery_address=self._serialize_address_snapshot(selected_address),
                     status_timeline=[{"status": OrderStatus.PENDING, "timestamp": timestamp}],
                 )
 

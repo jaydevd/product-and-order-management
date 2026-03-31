@@ -42,6 +42,8 @@ The API enforces these roles through custom Django REST Framework permission cla
 
 * **User Management:**
   * View/Update Own Profile: Authenticated User (Owner)
+  * Manage Own Saved Addresses: Authenticated User (Owner)
+  * View State/City/Pincode Dropdown Data: Authenticated User
   * View/Manage All Users: Admin (`IsAdmin`)
 * **Product Catalog:**
   * View Products: Any Authenticated User (`SAFE_METHODS`)
@@ -49,6 +51,8 @@ The API enforces these roles through custom Django REST Framework permission cla
   * Delete Products: Admin only (`IsAdmin`)
 * **Orders:**
   * Place an Order / View Own Orders: Authenticated User
+  * Order placement requires valid phone and address contact data for checkout
+  * First checkout may seed missing `primary_phone_number` and first saved address on the user profile
   * Update Order Status (`/status/`): Admin or Manager (`IsAdminOrManager`)
   * View All Orders: Admin or Manager
 * **Shopping Cart:**

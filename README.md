@@ -18,6 +18,9 @@ Django REST Framework API for authentication, user administration, products, and
 - Admin-only user listing and detail management
 - Role-aware permissions across user, product, and order operations
 - Custom user model via `AUTH_USER_MODEL`
+- India-only phone number support with fixed `+91` country code and 10-digit validation
+- Multiple saved user addresses with structured state/city/pincode fields
+- Location master-data APIs for states, cities, and pincodes
 
 ### Product API
 - Product and category CRUD
@@ -29,6 +32,8 @@ Django REST Framework API for authentication, user administration, products, and
 
 ### Order API
 - Create orders with nested items
+- Persist the exact phone number and delivery address used for each order
+- Seed a user's missing primary phone number and first saved address from checkout when needed
 - Role-scoped order listing
 - Order detail with related product and category data
 - Dedicated order status update endpoint
@@ -85,6 +90,8 @@ python manage.py migrate
 python manage.py runserver
 ```
 
+The location master tables are seeded through migrations with app-managed India state/city/pincode data and can be extended later through the admin.
+
 The API will be available at `http://localhost:8000`.
 
 Settings are selected by `ENVIRONMENT` while the project entrypoints continue to use `config.settings`:
@@ -135,6 +142,14 @@ Available services:
 - `PATCH /user/auth/profile/`
 
 ### User Management
+- `GET /user/addresses/`
+- `POST /user/addresses/`
+- `GET /user/addresses/<uuid:address_id>/`
+- `PATCH /user/addresses/<uuid:address_id>/`
+- `DELETE /user/addresses/<uuid:address_id>/`
+- `GET /user/location/states/`
+- `GET /user/location/cities/?state=<state_id_or_code>`
+- `GET /user/location/pincodes/?city=<city_id>`
 - `GET /user/users/`
 - `GET /user/users/<uuid:user_id>/`
 - `PATCH /user/users/<uuid:user_id>/`
@@ -159,6 +174,11 @@ Available services:
 - `DELETE /orders/<uuid:pk>/`
 - `PATCH /orders/<uuid:pk>/status/` for lifecycle updates (`pending -> confirmed -> shipped -> delivered`)
 - `POST /orders/<uuid:pk>/cancel/` as the only way to cancel an order
+
+Order checkout contact rules:
+- if the user already has saved phone/address data, submit `phone_type` and `address_id`
+- if the user is missing phone and/or address data, checkout can seed the missing values and those seeded values are also snapshotted onto the order
+- seeded checkout addresses are saved with a blank `label`
 
 ### Shopping
 - `GET /shopping/cart/`
@@ -244,7 +264,8 @@ DB_PORT=5433 \
 - All resource IDs are UUIDs.
 - `created_at` and `updated_at` are stored as Unix timestamp integers.
 - Deletes are soft deletes through the shared base model.
+- User phone numbers store exactly 10 digits and always use India country code `+91`.
 - Settings are organized under [config/settings](/Users/ztlab78/Desktop/KRA-KPI/Q4-2025-2026/product-and-order-management/config/settings) and selected by `ENVIRONMENT`.
 - Public sign-up only creates `user` accounts. Role changes are handled through admin user management.
 - Forgot-password emails use `PASSWORD_RESET_FRONTEND_URL` and `DEFAULT_FROM_EMAIL`.
-- Full endpoint details and examples are in [API_DOCUMENTATION.md](/Users/ztlab78/Desktop/KRA-KPI/Q4-2025-2026/product-and-order-management/API_DOCUMENTATION.md).
+- Full endpoint details and examples are in [API_DOCUMENTATION.md](/Users/ztlab78/Desktop/KRA-KPI/Q4-2025-2026/product-and-order-management/docs/API_DOCUMENTATION.md).

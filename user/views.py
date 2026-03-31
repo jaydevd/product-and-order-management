@@ -1,4 +1,5 @@
 from django.shortcuts import get_object_or_404
+from django.db.models import Q
 from drf_spectacular.utils import extend_schema, extend_schema_view, inline_serializer
 from rest_framework import mixins, status, viewsets
 from rest_framework.generics import CreateAPIView, GenericAPIView, RetrieveUpdateAPIView
@@ -15,18 +16,23 @@ from common.swagger import (
     response_with_examples,
 )
 from common.views import ResponseEnvelopeMixin
-from user.models import User
+from user.models import CityMaster, PincodeMaster, StateMaster, User, UserAddress
 from user.permissions import IsAdmin
 from user.serializers import (
     AdminUserUpdateSerializer,
     ChangePasswordSerializer,
+    CitySummarySerializer,
     CustomTokenObtainPairSerializer,
     CustomTokenRefreshSerializer,
     ForgotPasswordSerializer,
     LogoutSerializer,
+    PincodeSummarySerializer,
     ProfileSerializer,
     RegisterSerializer,
     ResetPasswordSerializer,
+    StateSummarySerializer,
+    UserAddressReadSerializer,
+    UserAddressWriteSerializer,
     UserSummarySerializer,
 )
 
@@ -79,6 +85,26 @@ validation_error_response_serializer = build_error_envelope_serializer("Validati
 auth_error_response_serializer = build_error_envelope_serializer("AuthenticationErrorResponseEnvelope")
 permission_error_response_serializer = build_error_envelope_serializer("PermissionErrorResponseEnvelope")
 not_found_error_response_serializer = build_error_envelope_serializer("NotFoundErrorResponseEnvelope")
+address_list_response_serializer = build_success_envelope_serializer(
+    name="AddressListResponseEnvelope",
+    data_serializer=UserAddressReadSerializer(many=True),
+)
+address_detail_response_serializer = build_success_envelope_serializer(
+    name="AddressDetailResponseEnvelope",
+    data_serializer=UserAddressReadSerializer,
+)
+state_list_response_serializer = build_success_envelope_serializer(
+    name="StateListResponseEnvelope",
+    data_serializer=StateSummarySerializer(many=True),
+)
+city_list_response_serializer = build_success_envelope_serializer(
+    name="CityListResponseEnvelope",
+    data_serializer=CitySummarySerializer(many=True),
+)
+pincode_list_response_serializer = build_success_envelope_serializer(
+    name="PincodeListResponseEnvelope",
+    data_serializer=PincodeSummarySerializer(many=True),
+)
 
 user_summary_example = {
     "id": "f23c6db1-1d72-4a1d-bdd0-270d8c5d6fd6",
@@ -611,6 +637,112 @@ class ResetPasswordView(ResponseEnvelopeMixin, GenericAPIView):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return self.success(data=None, message="Password reset successfully.")
+
+
+@extend_schema_view(
+    list=extend_schema(tags=["Users"], responses={200: address_list_response_serializer}),
+    create=extend_schema(tags=["Users"], responses={201: address_detail_response_serializer}),
+    retrieve=extend_schema(tags=["Users"], responses={200: address_detail_response_serializer}),
+    partial_update=extend_schema(tags=["Users"], responses={200: address_detail_response_serializer}),
+    destroy=extend_schema(tags=["Users"], responses={200: null_success_response_serializer}),
+)
+class UserAddressViewSet(
+    ResponseEnvelopeMixin,
+    mixins.CreateModelMixin,
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.UpdateModelMixin,
+    mixins.DestroyModelMixin,
+    viewsets.GenericViewSet,
+):
+    permission_classes = [IsAuthenticated]
+    queryset = UserAddress.objects.none()
+    lookup_field = "id"
+    lookup_url_kwarg = "address_id"
+    create_message = "Address created successfully."
+    retrieve_message = "Address retrieved successfully."
+    update_message = "Address updated successfully."
+    delete_message = "Address deleted successfully."
+
+    def get_queryset(self):
+        return (
+            UserAddress.objects.filter(user=self.request.user, is_deleted=False)
+            .select_related("state", "city__state", "pincode__city__state")
+            .order_by("-updated_at", "-created_at")
+        )
+
+    def get_serializer_class(self):
+        if self.action in {"create", "partial_update", "update"}:
+            return UserAddressWriteSerializer
+        return UserAddressReadSerializer
+
+    def list(self, request, *args, **kwargs):
+        serializer = self.get_serializer(self.get_queryset(), many=True)
+        return self.success(data=serializer.data, message="Addresses retrieved successfully.")
+
+    def retrieve(self, request, *args, **kwargs):
+        serializer = self.get_serializer(get_object_or_404(self.get_queryset(), id=kwargs["address_id"]))
+        return self.success(data=serializer.data, message=self.retrieve_message)
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        address = serializer.save()
+        return self.success(
+            data=UserAddressReadSerializer(address).data,
+            message=self.create_message,
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    def partial_update(self, request, *args, **kwargs):
+        address = get_object_or_404(self.get_queryset(), id=kwargs["address_id"])
+        serializer = self.get_serializer(address, data=request.data, partial=True, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return self.success(data=serializer.data, message=self.update_message)
+
+    def destroy(self, request, *args, **kwargs):
+        address = get_object_or_404(self.get_queryset(), id=kwargs["address_id"])
+        address.soft_delete()
+        return self.success(data=None, message=self.delete_message)
+
+
+@extend_schema(tags=["Users"], responses={200: state_list_response_serializer})
+class StateListView(ResponseEnvelopeMixin, GenericAPIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = StateSummarySerializer
+
+    def get(self, request, *args, **kwargs):
+        serializer = self.get_serializer(StateMaster.objects.all(), many=True)
+        return self.success(data=serializer.data, message="States retrieved successfully.")
+
+
+@extend_schema(tags=["Users"], responses={200: city_list_response_serializer})
+class CityListView(ResponseEnvelopeMixin, GenericAPIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = CitySummarySerializer
+
+    def get(self, request, *args, **kwargs):
+        queryset = CityMaster.objects.select_related("state").all()
+        state_param = request.query_params.get("state")
+        if state_param:
+            queryset = queryset.filter(Q(state__id=state_param) | Q(state__code__iexact=state_param))
+        serializer = self.get_serializer(queryset.order_by("name"), many=True)
+        return self.success(data=serializer.data, message="Cities retrieved successfully.")
+
+
+@extend_schema(tags=["Users"], responses={200: pincode_list_response_serializer})
+class PincodeListView(ResponseEnvelopeMixin, GenericAPIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = PincodeSummarySerializer
+
+    def get(self, request, *args, **kwargs):
+        queryset = PincodeMaster.objects.all()
+        city_param = request.query_params.get("city")
+        if city_param:
+            queryset = queryset.filter(city_id=city_param)
+        serializer = self.get_serializer(queryset.order_by("code"), many=True)
+        return self.success(data=serializer.data, message="Pincodes retrieved successfully.")
 
 
 @extend_schema_view(

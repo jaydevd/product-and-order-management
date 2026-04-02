@@ -125,6 +125,7 @@ class UserApiTests(APITestCase):
         UserAddress.objects.create(
             user=self.user,
             label="home",
+            recipient_name="Asha Patel",
             block_number="12A",
             house_name="Sea View",
             street_area="Marine Drive",
@@ -144,6 +145,8 @@ class UserApiTests(APITestCase):
         self.assertEqual(get_response.data["data"]["id"], str(self.user.id))
         self.assertNotIn("role_display", get_response.data["data"])
         self.assertEqual(len(get_response.data["data"]["addresses"]), 1)
+        self.assertNotIn("recipient_name", get_response.data["data"]["addresses"][0])
+        self.assertNotIn("country_code", get_response.data["data"]["addresses"][0])
         self.assertEqual(patch_response.status_code, status.HTTP_200_OK)
         self.assertEqual(patch_response.data["data"]["first_name"], "Updated")
         self.assertEqual(patch_response.data["data"]["primary_phone_number"], "9876543210")
@@ -222,11 +225,14 @@ class UserApiTests(APITestCase):
 
         self.assertEqual(create_response.status_code, status.HTTP_201_CREATED)
         address_id = create_response.data["data"]["id"]
-        self.assertEqual(create_response.data["data"]["country_code"], "+91")
+        self.assertNotIn("recipient_name", create_response.data["data"])
+        self.assertNotIn("country_code", create_response.data["data"])
 
         list_response = self.client.get("/user/addresses/")
         self.assertEqual(list_response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(list_response.data["data"]), 1)
+        self.assertNotIn("recipient_name", list_response.data["data"][0])
+        self.assertNotIn("country_code", list_response.data["data"][0])
 
         patch_response = self.client.patch(
             f"/user/addresses/{address_id}/",
@@ -235,6 +241,13 @@ class UserApiTests(APITestCase):
         )
         self.assertEqual(patch_response.status_code, status.HTTP_200_OK)
         self.assertEqual(patch_response.data["data"]["label"], "home")
+        self.assertNotIn("recipient_name", patch_response.data["data"])
+        self.assertNotIn("country_code", patch_response.data["data"])
+
+        retrieve_response = self.client.get(f"/user/addresses/{address_id}/")
+        self.assertEqual(retrieve_response.status_code, status.HTTP_200_OK)
+        self.assertNotIn("recipient_name", retrieve_response.data["data"])
+        self.assertNotIn("country_code", retrieve_response.data["data"])
 
     def test_user_cannot_access_another_users_address(self):
         other_address = UserAddress.objects.create(
@@ -274,6 +287,27 @@ class UserApiTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("city", response.data["errors"])
+
+    def test_address_create_rejects_recipient_name_field(self):
+        self.client.force_authenticate(self.user)
+
+        response = self.client.post(
+            "/user/addresses/",
+            {
+                "label": "home",
+                "recipient_name": "Asha Patel",
+                "block_number": "12A",
+                "house_name": "Sea View",
+                "street_area": "Marine Drive",
+                "state": str(self.state.id),
+                "city": str(self.city.id),
+                "pincode": str(self.pincode.id),
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["errors"]["recipient_name"], ["This field is not allowed."])
 
     def test_location_apis_return_states_cities_and_pincodes(self):
         self.client.force_authenticate(self.user)
@@ -528,6 +562,17 @@ class UserApiTests(APITestCase):
         self.assertTrue(any("Refresh token blacklist failed." in message for message in captured_logs.output))
 
     def test_admin_can_list_and_soft_delete_users(self):
+        UserAddress.objects.create(
+            user=self.user,
+            label="home",
+            recipient_name="Asha Patel",
+            block_number="12A",
+            house_name="Sea View",
+            street_area="Marine Drive",
+            state=self.state,
+            city=self.city,
+            pincode=self.pincode,
+        )
         self.client.force_authenticate(self.admin)
 
         list_response = self.client.get("/user/users/")
@@ -535,6 +580,10 @@ class UserApiTests(APITestCase):
 
         self.assertEqual(list_response.status_code, status.HTTP_200_OK)
         self.assertEqual(list_response.data["data"]["pagination"]["total_items"], 2)
+        managed_user = next(item for item in list_response.data["data"]["items"] if item["id"] == str(self.user.id))
+        self.assertEqual(len(managed_user["addresses"]), 1)
+        self.assertNotIn("recipient_name", managed_user["addresses"][0])
+        self.assertNotIn("country_code", managed_user["addresses"][0])
         self.assertEqual(delete_response.status_code, status.HTTP_200_OK)
         self.user.refresh_from_db()
         self.assertTrue(self.user.is_deleted)

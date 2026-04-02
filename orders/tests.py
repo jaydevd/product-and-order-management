@@ -445,7 +445,7 @@ class OrderApiTests(APITestCase):
         self.assertIn("March", html_body)
         self.assertIn("Delivered", html_body)
 
-    def test_status_update_logs_and_returns_global_500_when_email_fails(self):
+    def test_status_update_logs_but_succeeds_when_email_fails(self):
         self.client.force_authenticate(self.manager)
 
         with patch("orders.serializers.send_order_status_email", side_effect=RuntimeError("Mail transport failed")):
@@ -456,10 +456,11 @@ class OrderApiTests(APITestCase):
                     format="json",
                 )
 
-        self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
-        self.assertEqual(response.data["message"], "An unexpected error occurred.")
-        self.assertEqual(response.data["errors"]["detail"], "Internal server error.")
-        self.assertTrue(any("Order status update failed." in message for message in captured_logs.output))
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["data"]["status"], OrderStatus.CONFIRMED)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, OrderStatus.CONFIRMED)
+        self.assertTrue(any("Order status email delivery failed." in message for message in captured_logs.output))
 
     def test_manager_cannot_cancel_pending_order_from_status_endpoint(self):
         self.client.force_authenticate(self.manager)
@@ -509,7 +510,7 @@ class OrderApiTests(APITestCase):
         self.assertIn("Cancelled", html_body)
         self.assertIn("Phone", html_body)
 
-    def test_cancel_logs_and_returns_global_500_when_email_fails(self):
+    def test_cancel_logs_but_succeeds_when_email_fails(self):
         self.client.force_authenticate(self.user)
         self.product.stock = 9
         self.product.save(update_fields=["stock", "updated_at"])
@@ -518,10 +519,13 @@ class OrderApiTests(APITestCase):
             with self.assertLogs("orders", level="ERROR") as captured_logs:
                 response = self.client.post(f"/orders/{self.order.id}/cancel/")
 
-        self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
-        self.assertEqual(response.data["message"], "An unexpected error occurred.")
-        self.assertEqual(response.data["errors"]["detail"], "Internal server error.")
-        self.assertTrue(any("Order cancellation failed." in message for message in captured_logs.output))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["data"]["status"], OrderStatus.CANCELLED)
+        self.order.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertEqual(self.order.status, OrderStatus.CANCELLED)
+        self.assertEqual(self.product.stock, 10)
+        self.assertTrue(any("Order cancellation email delivery failed." in message for message in captured_logs.output))
 
     def test_admin_can_soft_delete_order_and_items(self):
         self.client.force_authenticate(self.admin)

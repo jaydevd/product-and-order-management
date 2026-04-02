@@ -76,14 +76,12 @@ class UserAddressReadSerializer(serializers.ModelSerializer):
     state = StateSummarySerializer(read_only=True)
     city = CitySummarySerializer(read_only=True)
     pincode = PincodeSummarySerializer(read_only=True)
-    country_code = serializers.SerializerMethodField()
 
     class Meta:
         model = UserAddress
         fields = (
             "id",
             "label",
-            "recipient_name",
             "block_number",
             "house_name",
             "street_area",
@@ -91,14 +89,10 @@ class UserAddressReadSerializer(serializers.ModelSerializer):
             "state",
             "city",
             "pincode",
-            "country_code",
             "created_at",
             "updated_at",
         )
         read_only_fields = fields
-
-    def get_country_code(self, obj):
-        return obj.country_code
 
 
 class UserAddressWriteSerializer(serializers.ModelSerializer):
@@ -112,7 +106,6 @@ class UserAddressWriteSerializer(serializers.ModelSerializer):
         fields = (
             "id",
             "label",
-            "recipient_name",
             "block_number",
             "house_name",
             "street_area",

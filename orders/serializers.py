@@ -360,8 +360,6 @@ class OrderStatusUpdateSerializer(serializers.ModelSerializer):
                 instance.status_timeline = timeline
             instance.status = new_status
             instance.save(update_fields=["status", "status_timeline", "updated_at"])
-            if new_status in {OrderStatus.CONFIRMED, OrderStatus.DELIVERED}:
-                send_order_status_email(instance)
         except Exception:
             logger.exception(
                 "Order status update failed.",
@@ -372,4 +370,17 @@ class OrderStatusUpdateSerializer(serializers.ModelSerializer):
                 },
             )
             raise
+
+        if new_status in {OrderStatus.CONFIRMED, OrderStatus.DELIVERED}:
+            try:
+                send_order_status_email(instance)
+            except Exception:
+                logger.exception(
+                    "Order status email delivery failed.",
+                    extra={
+                        "serializer": "OrderStatusUpdateSerializer",
+                        "order_id": str(instance.id),
+                        "new_status": new_status,
+                    },
+                )
         return instance

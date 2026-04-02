@@ -210,7 +210,6 @@ Address payload shape:
 ```json
 {
   "label": "home",
-  "recipient_name": "Asha Patel",
   "block_number": "12A",
   "house_name": "Sea View",
   "street_area": "Marine Drive",
@@ -224,7 +223,6 @@ Address payload shape:
 Address validation rules:
 - `city` must belong to the selected `state`
 - `pincode` must belong to the selected `city`
-- address responses include `country_code` with fixed value `+91`
 
 ### Location Master Data
 

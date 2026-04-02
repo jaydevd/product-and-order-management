@@ -5,6 +5,7 @@ from django.core.validators import MinValueValidator
 from django.conf import settings
 from products.models import Product
 from common.models import TimeStampedSoftDeleteModel, get_unix_timestamp
+from user.validators import phone_number_validator
 
 
 def get_current_timestamp():
@@ -38,6 +39,8 @@ class Order(TimeStampedSoftDeleteModel):
         decimal_places=2,
         validators=[MinValueValidator(Decimal("0.01"))]
     )
+    contact_phone_number = models.CharField(max_length=10, blank=True, default="", validators=[phone_number_validator])
+    delivery_address = models.JSONField(default=dict, blank=True)
     status_timeline = models.JSONField(default=list, blank=True)
 
     class Meta:

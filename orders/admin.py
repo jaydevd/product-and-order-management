@@ -30,13 +30,13 @@ class OrderItemInline(admin.TabularInline):
 
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
-    list_display = ["id", "user", "status", "total_amount", "item_count", "created_at"]
+    list_display = ["id", "user", "contact_phone_number", "status", "total_amount", "item_count", "created_at"]
     list_filter = ["status", "created_at", "is_deleted"]
     search_fields = ["user__email", "user__first_name", "user__last_name"]
-    readonly_fields = ["id", "created_at", "updated_at", "total_amount", "status_timeline"]
+    readonly_fields = ["id", "created_at", "updated_at", "total_amount", "contact_phone_number", "delivery_address", "status_timeline"]
     inlines = [OrderItemInline]
     fieldsets = (
-        ("Order Information", {"fields": ("id", "user", "status")}),
+        ("Order Information", {"fields": ("id", "user", "status", "contact_phone_number", "delivery_address")}),
         ("Amount", {"fields": ("total_amount",)}),
         ("Timeline", {"fields": ("status_timeline",)}),
         ("Status", {"fields": ("is_deleted",)}),

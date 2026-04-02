@@ -567,13 +567,20 @@ class OrderViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
             timeline.append({"status": OrderStatus.CANCELLED, "timestamp": get_unix_timestamp()})
             order.status_timeline = timeline
             order.save(update_fields=["status", "status_timeline", "updated_at"])
-            send_order_status_email(order)
         except Exception:
             logger.exception(
                 "Order cancellation failed.",
                 extra={"api": "cancel_order", "order_id": str(order.id), "user_id": str(request.user.id)},
             )
             raise
+
+        try:
+            send_order_status_email(order)
+        except Exception:
+            logger.exception(
+                "Order cancellation email delivery failed.",
+                extra={"api": "cancel_order", "order_id": str(order.id), "user_id": str(request.user.id)},
+            )
         output = OrderDetailSerializer(self.get_queryset().get(id=order.id), context=self.get_serializer_context()).data
         return self.success(data=output, message="Order cancelled successfully.")
 

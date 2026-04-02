@@ -14,16 +14,29 @@ This file is the concise route index for the current codebase.
 | `/user/auth/forgot-password/` | `POST` | No | Accepts email and always returns a generic success message |
 | `/user/auth/reset-password/` | `POST` | No | Resets password using `uid`, `token`, `new_password`, and `confirm_password` |
 | `/user/auth/profile/` | `GET` | Yes | Get current user profile |
-| `/user/auth/profile/` | `PATCH` | Yes | Update own email or name fields |
+| `/user/auth/profile/` | `PATCH` | Yes | Update own email, name, and phone fields |
 
 ## User Management
 
 | Endpoint | Method | Auth | Permission |
 |----------|--------|------|------------|
+| `/user/addresses/` | `GET` | Yes | Authenticated user |
+| `/user/addresses/` | `POST` | Yes | Authenticated user |
+| `/user/addresses/<uuid:address_id>/` | `GET` | Yes | Owner only |
+| `/user/addresses/<uuid:address_id>/` | `PATCH` | Yes | Owner only |
+| `/user/addresses/<uuid:address_id>/` | `DELETE` | Yes | Owner only |
+| `/user/location/states/` | `GET` | Yes | Authenticated user |
+| `/user/location/cities/` | `GET` | Yes | Authenticated user |
+| `/user/location/pincodes/` | `GET` | Yes | Authenticated user |
 | `/user/users/` | `GET` | Yes | Admin |
 | `/user/users/<uuid:user_id>/` | `GET` | Yes | Admin |
 | `/user/users/<uuid:user_id>/` | `PATCH` | Yes | Admin |
 | `/user/users/<uuid:user_id>/` | `DELETE` | Yes | Admin |
+
+Address write notes:
+- `state`, `city`, and `pincode` are submitted as master-data UUIDs
+- phone numbers always use country code `+91` and must contain exactly 10 digits
+- pincode must belong to the selected city and the city must belong to the selected state
 
 Supported list filters:
 - `role`
@@ -106,9 +119,15 @@ Allowed status transitions:
 Use `/orders/<uuid:pk>/cancel/` to cancel an order. `cancelled` is not allowed via `/orders/<uuid:pk>/status/`.
 
 Order detail notes:
-- detail/create/status responses include embedded `items` plus `timeline`
+- create/detail/status/cancel responses include embedded `items`, `timeline`, `contact_phone_number`, and `delivery_address`
 - list responses do not include `status_display`
+- list responses do not include `contact_phone_number` or `delivery_address`
 - amounts use `total_amount`
+
+Order create notes:
+- use saved `phone_type` (`primary` or `alternate`) and `address_id` when the user already has contact data
+- if the user is missing a phone number, checkout may submit `phone_number` and it will become `primary_phone_number`
+- if the user is missing a saved address, checkout may submit `address` and it will be saved as the first address with a blank `label`
 
 ## Shopping
 

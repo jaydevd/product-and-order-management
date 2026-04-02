@@ -104,12 +104,16 @@ WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 
 database_engine = os.getenv("DB_ENGINE", "django.db.backends.postgresql")
+database_url = os.environ.get("DATABASE_URL")
+ssl_require = database_engine == "django.db.backends.postgresql"
+if database_url and database_url.startswith("sqlite"):
+    ssl_require = False
 
 DATABASES = {
     "default": dj_database_url.config(
-        default=os.environ.get("DATABASE_URL"),
+        default=database_url,
         conn_max_age=600,
-        ssl_require=True
+        ssl_require=ssl_require,
     )
 }
 

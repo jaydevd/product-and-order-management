@@ -194,54 +194,54 @@ class OrderCreateSerializer(serializers.Serializer):
         address_id = attrs.get("address_id")
         address = attrs.get("address")
 
-        if has_any_phone:
-            if not phone_type:
-                raise serializers.ValidationError({"phone_type": "Select a saved phone number for the order."})
+        if phone_type and not has_any_phone:
+            raise serializers.ValidationError({"phone_type": "No saved phone number exists for this user yet."})
+        if not phone_number and not has_any_phone:
+            raise serializers.ValidationError({"phone_number/phone_type": "Phone number is required to create an order."})
+        try:
+            if not phone_number and not phone_type and has_any_phone:
+                selected_phone = user.primary_phone_number or user.alternate_phone_number
+                attrs["selected_phone_number"] = selected_phone
             if phone_number:
-                raise serializers.ValidationError(
-                    {"phone_number": "Use a saved phone selection when the user already has a phone number."}
-                )
-            selected_phone = user.primary_phone_number if phone_type == "primary" else user.alternate_phone_number
-            if not selected_phone:
-                raise serializers.ValidationError({"phone_type": "The selected phone type is not available on the user profile."})
-        else:
-            if phone_type:
-                raise serializers.ValidationError({"phone_type": "No saved phone number exists for this user yet."})
-            if not phone_number:
-                raise serializers.ValidationError({"phone_number": "Phone number is required to create an order."})
-            try:
                 phone_number_validator(phone_number)
-            except DjangoValidationError as exc:
-                raise serializers.ValidationError({"phone_number": list(exc.messages)})
-            attrs["seed_phone_number"] = phone_number
-            attrs["selected_phone_number"] = phone_number
+            if not selected_phone and not phone_number:
+                raise serializers.ValidationError({"phone_number/phone_type": "Phone number is required."})
 
-        if has_addresses:
-            if not address_id:
-                raise serializers.ValidationError({"address_id": "Select a saved address for the order."})
-            if address:
-                raise serializers.ValidationError(
-                    {"address": "Use a saved address selection when the user already has an address."}
+            if phone_number and not has_any_phone:
+                attrs["seed_phone_number"] = phone_number
+                attrs["selected_phone_number"] = phone_number
+
+            if not address_id and not address and not has_addresses:
+                raise serializers.ValidationError({"address/address_id": "Provide an address for the oreder delivery."})
+            
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"phone_number": list(exc.messages)})
+
+        try:
+            if not address_id and not address and has_addresses:
+                selected_address_id = user.addresses.filter(is_deleted=False)[0].id
+                print("selected_address: ", selected_address_id)
+                selected_address = user.addresses.select_related("state", "city__state", "pincode__city__state").get(
+                    id=selected_address_id,
+                    is_deleted=False,
                 )
-            try:
+                attrs["selected_address"] = selected_address
+            if address_id:
                 selected_address = user.addresses.select_related("state", "city__state", "pincode__city__state").get(
                     id=address_id,
                     is_deleted=False,
                 )
-            except UserAddress.DoesNotExist:
-                raise serializers.ValidationError({"address_id": "Selected address was not found for this user."})
-            attrs["selected_address"] = selected_address
-        else:
-            if address_id:
-                raise serializers.ValidationError({"address_id": "No saved address exists for this user yet."})
-            if not address:
-                raise serializers.ValidationError({"address": "Address is required to create an order."})
-            attrs["seed_address_payload"] = {**address, "label": ""}
+                attrs["selected_address"] = selected_address
 
-        if has_any_phone and "selected_phone_number" not in attrs:
-            attrs["selected_phone_number"] = selected_phone
+            if not has_addresses and address:
+                attrs["seed_address_payload"] = {**address, "label": ""}
 
-        return attrs
+            if has_any_phone and "selected_phone_number" not in attrs:
+                attrs["selected_phone_number"] = selected_phone
+
+            return attrs
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"phone_number": list(exc.messages)})
 
     @staticmethod
     def _serialize_address_snapshot(address):

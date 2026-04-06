@@ -11,11 +11,128 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, Toke
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from user.emailing import send_password_reset_email
-from user.models import Role, User
+from user.models import CityMaster, PincodeMaster, Role, StateMaster, User, UserAddress
+from user.validators import INDIA_COUNTRY_CODE, phone_number_validator
 
 
 password_reset_token_generator = PasswordResetTokenGenerator()
 logger = logging.getLogger(__name__)
+
+
+def _validate_phone_number(value):
+    if value in (None, ""):
+        return value
+    try:
+        phone_number_validator(value)
+    except DjangoValidationError as exc:
+        raise serializers.ValidationError(list(exc.messages))
+    return value
+
+
+def _validate_distinct_phone_numbers(primary_phone_number, alternate_phone_number):
+    if primary_phone_number and alternate_phone_number and primary_phone_number == alternate_phone_number:
+        raise serializers.ValidationError(
+            {"alternate_phone_number": "Alternate phone number must be different from primary phone number."}
+        )
+
+
+def _validate_address_location(state, city, pincode):
+    if city.state_id != state.id:
+        raise serializers.ValidationError({"city": "Selected city does not belong to the selected state."})
+    if pincode.city_id != city.id:
+        raise serializers.ValidationError({"pincode": "Selected pincode does not belong to the selected city."})
+
+
+class StateSummarySerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(format="hex_verbose", read_only=True)
+
+    class Meta:
+        model = StateMaster
+        fields = ("id", "code", "name")
+        read_only_fields = fields
+
+
+class CitySummarySerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(format="hex_verbose", read_only=True)
+    state = StateSummarySerializer(read_only=True)
+
+    class Meta:
+        model = CityMaster
+        fields = ("id", "name", "state")
+        read_only_fields = fields
+
+
+class PincodeSummarySerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(format="hex_verbose", read_only=True)
+
+    class Meta:
+        model = PincodeMaster
+        fields = ("id", "code")
+        read_only_fields = fields
+
+
+class UserAddressReadSerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(format="hex_verbose", read_only=True)
+    state = StateSummarySerializer(read_only=True)
+    city = CitySummarySerializer(read_only=True)
+    pincode = PincodeSummarySerializer(read_only=True)
+
+    class Meta:
+        model = UserAddress
+        fields = (
+            "id",
+            "label",
+            "block_number",
+            "house_name",
+            "street_area",
+            "landmark",
+            "state",
+            "city",
+            "pincode",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = fields
+
+
+class UserAddressWriteSerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(format="hex_verbose", read_only=True)
+    state = serializers.PrimaryKeyRelatedField(queryset=StateMaster.objects.all())
+    city = serializers.PrimaryKeyRelatedField(queryset=CityMaster.objects.select_related("state").all())
+    pincode = serializers.PrimaryKeyRelatedField(queryset=PincodeMaster.objects.select_related("city__state").all())
+
+    class Meta:
+        model = UserAddress
+        fields = (
+            "id",
+            "label",
+            "block_number",
+            "house_name",
+            "street_area",
+            "landmark",
+            "state",
+            "city",
+            "pincode",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = ("id", "created_at", "updated_at")
+
+    def validate(self, attrs):
+        instance = getattr(self, "instance", None)
+        state = attrs.get("state", getattr(instance, "state", None))
+        city = attrs.get("city", getattr(instance, "city", None))
+        pincode = attrs.get("pincode", getattr(instance, "pincode", None))
+
+        if state and city and pincode:
+            _validate_address_location(state, city, pincode)
+        return attrs
+
+    def create(self, validated_data):
+        return UserAddress.objects.create(user=self.context["request"].user, **validated_data)
+
+    def to_representation(self, instance):
+        return UserAddressReadSerializer(instance, context=self.context).data
 
 
 class UserSummarySerializer(serializers.ModelSerializer):
@@ -30,6 +147,8 @@ class UserSummarySerializer(serializers.ModelSerializer):
             "email",
             "first_name",
             "last_name",
+            "primary_phone_number",
+            "alternate_phone_number",
             "role",
             "is_active",
             "created_at",
@@ -44,10 +163,23 @@ class RegisterSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(format="hex_verbose", read_only=True)
     password = serializers.CharField(write_only=True, min_length=8, style={"input_type": "password"})
     role = serializers.ChoiceField(choices=Role.choices, required=False, default=Role.USER)
+    primary_phone_number = serializers.CharField(required=False, allow_blank=True, max_length=10)
+    alternate_phone_number = serializers.CharField(required=False, allow_blank=True, max_length=10)
 
     class Meta:
         model = User
-        fields = ("id", "email", "first_name", "last_name", "password", "role", "created_at", "updated_at")
+        fields = (
+            "id",
+            "email",
+            "first_name",
+            "last_name",
+            "password",
+            "primary_phone_number",
+            "alternate_phone_number",
+            "role",
+            "created_at",
+            "updated_at",
+        )
         read_only_fields = ("id", "created_at", "updated_at")
 
     def validate_email(self, value):
@@ -69,6 +201,9 @@ class RegisterSerializer(serializers.ModelSerializer):
             first_name=attrs.get("first_name", ""),
             last_name=attrs.get("last_name", ""),
         )
+        attrs["primary_phone_number"] = _validate_phone_number(attrs.get("primary_phone_number", ""))
+        attrs["alternate_phone_number"] = _validate_phone_number(attrs.get("alternate_phone_number", ""))
+        _validate_distinct_phone_numbers(attrs.get("primary_phone_number"), attrs.get("alternate_phone_number"))
         password_validation.validate_password(attrs["password"], temp_user)
         return attrs
 
@@ -82,6 +217,9 @@ class ProfileSerializer(serializers.ModelSerializer):
     """Serialize the authenticated user's editable profile fields."""
 
     id = serializers.UUIDField(format="hex_verbose", read_only=True)
+    primary_phone_number = serializers.CharField(required=False, allow_blank=True, max_length=10)
+    alternate_phone_number = serializers.CharField(required=False, allow_blank=True, max_length=10)
+    addresses = UserAddressReadSerializer(many=True, read_only=True)
 
     class Meta:
         model = User
@@ -90,6 +228,9 @@ class ProfileSerializer(serializers.ModelSerializer):
             "email",
             "first_name",
             "last_name",
+            "primary_phone_number",
+            "alternate_phone_number",
+            "addresses",
             "role",
             "created_at",
             "updated_at",
@@ -102,6 +243,18 @@ class ProfileSerializer(serializers.ModelSerializer):
         if User.all_objects.exclude(id=user.id).filter(email=value).exists():
             raise serializers.ValidationError("A user with this email already exists.")
         return value
+
+    def validate(self, attrs):
+        primary_phone_number = _validate_phone_number(
+            attrs.get("primary_phone_number", getattr(self.instance, "primary_phone_number", ""))
+        )
+        alternate_phone_number = _validate_phone_number(
+            attrs.get("alternate_phone_number", getattr(self.instance, "alternate_phone_number", ""))
+        )
+        attrs["primary_phone_number"] = primary_phone_number
+        attrs["alternate_phone_number"] = alternate_phone_number
+        _validate_distinct_phone_numbers(primary_phone_number, alternate_phone_number)
+        return attrs
 
 
 class ChangePasswordSerializer(serializers.Serializer):
@@ -225,6 +378,9 @@ class AdminUserUpdateSerializer(serializers.ModelSerializer):
 
     id = serializers.UUIDField(format="hex_verbose", read_only=True)
     role = serializers.ChoiceField(choices=Role.choices, required=False)
+    primary_phone_number = serializers.CharField(required=False, allow_blank=True, max_length=10)
+    alternate_phone_number = serializers.CharField(required=False, allow_blank=True, max_length=10)
+    addresses = UserAddressReadSerializer(many=True, read_only=True)
 
     class Meta:
         model = User
@@ -233,6 +389,9 @@ class AdminUserUpdateSerializer(serializers.ModelSerializer):
             "email",
             "first_name",
             "last_name",
+            "primary_phone_number",
+            "alternate_phone_number",
+            "addresses",
             "role",
             "is_active",
             "created_at",
@@ -246,6 +405,43 @@ class AdminUserUpdateSerializer(serializers.ModelSerializer):
         if User.all_objects.exclude(id=user.id).filter(email=value).exists():
             raise serializers.ValidationError("A user with this email already exists.")
         return value
+
+    def validate(self, attrs):
+        primary_phone_number = _validate_phone_number(
+            attrs.get("primary_phone_number", getattr(self.instance, "primary_phone_number", ""))
+        )
+        alternate_phone_number = _validate_phone_number(
+            attrs.get("alternate_phone_number", getattr(self.instance, "alternate_phone_number", ""))
+        )
+        attrs["primary_phone_number"] = primary_phone_number
+        attrs["alternate_phone_number"] = alternate_phone_number
+        _validate_distinct_phone_numbers(primary_phone_number, alternate_phone_number)
+        return attrs
+
+
+class OrderAddressSeedSerializer(serializers.Serializer):
+    label = serializers.CharField(required=False, allow_blank=True, default="")
+    recipient_name = serializers.CharField(required=False, allow_blank=True, default="")
+    block_number = serializers.CharField(max_length=100)
+    house_name = serializers.CharField(max_length=255)
+    street_area = serializers.CharField(max_length=255)
+    landmark = serializers.CharField(required=False, allow_blank=True, default="")
+    state = serializers.PrimaryKeyRelatedField(queryset=StateMaster.objects.all())
+    city = serializers.PrimaryKeyRelatedField(queryset=CityMaster.objects.select_related("state").all())
+    pincode = serializers.PrimaryKeyRelatedField(queryset=PincodeMaster.objects.select_related("city__state").all())
+
+    def validate(self, attrs):
+        _validate_address_location(attrs["state"], attrs["city"], attrs["pincode"])
+        return attrs
+
+    def to_user_address_payload(self):
+        validated_data = dict(self.validated_data)
+        validated_data["label"] = ""
+        return validated_data
+
+
+class LocationSummarySerializer(serializers.Serializer):
+    country_code = serializers.CharField(default=INDIA_COUNTRY_CODE, read_only=True)
 
 
 class LogoutSerializer(serializers.Serializer):

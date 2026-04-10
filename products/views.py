@@ -3,7 +3,7 @@ import logging
 from django.core.cache import cache
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import serializers, status, viewsets
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated, AllowAny
 
 from common.responses import success_response
 from common.swagger import (
@@ -292,6 +292,8 @@ class ProductCategoryViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
 
     def get_permissions(self):
         """Apply stricter permissions to category write and delete operations."""
+        if self.action in ['list', 'retrieve']:
+            return [AllowAny()]
         if self.action == "destroy":
             return [IsAuthenticated(), IsAdmin()]
         if self.action in {"create", "update", "partial_update"}:
@@ -504,7 +506,11 @@ class ProductCategoryViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
 class ProductViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
     """Manage products with cache-backed read endpoints and role-aware permissions."""
 
-    permission_classes = [IsAuthenticated, ProductWritePermission]
+    def get_permissions(self):
+        if self.action in ['list', 'retrieve']:
+            return [AllowAny()]
+        return [IsAuthenticated, ProductWritePermission]
+    
     filterset_class = ProductFilter
     search_fields = ("name", "description")
     ordering_fields = ("name", "price", "stock", "created_at", "updated_at")

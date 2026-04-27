@@ -69,6 +69,7 @@ INSTALLED_APPS = [
     "products",
     "orders",
     "shopping",
+    "developer_agent",
 ]
 
 MIDDLEWARE = [

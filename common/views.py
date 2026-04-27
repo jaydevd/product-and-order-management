@@ -1,5 +1,6 @@
 from uuid import uuid4
 
+from django.conf import settings
 from django.core.cache import cache
 from django.db import connections
 from drf_spectacular.utils import extend_schema, inline_serializer
@@ -71,6 +72,21 @@ health_check_failure_example = openapi_example(
     status_codes=["503"],
 )
 
+health_check_redis_disabled_example = openapi_example(
+    "HealthCheckRedisDisabled",
+    {
+        "status": 200,
+        "message": "Health check passed.",
+        "data": {
+            "service": "ok",
+            "database": "ok",
+            "redis": "disabled",
+        },
+    },
+    "Redis is disabled by configuration and is not required for readiness.",
+    status_codes=["200"],
+)
+
 
 class HealthCheckView(APIView):
     authentication_classes = []
@@ -85,6 +101,7 @@ class HealthCheckView(APIView):
                 health_check_response_serializer,
                 "Health check passed.",
                 health_check_success_example,
+                health_check_redis_disabled_example,
             ),
             503: response_with_examples(
                 health_check_response_serializer,
@@ -95,7 +112,8 @@ class HealthCheckView(APIView):
     )
     def get(self, request):
         database_status = "ok"
-        redis_status = "ok"
+        redis_enabled = getattr(settings, "REDIS_ENABLED", True)
+        redis_status = "ok" if redis_enabled else "disabled"
 
         try:
             with connections["default"].cursor() as cursor:
@@ -104,17 +122,18 @@ class HealthCheckView(APIView):
         except Exception:
             database_status = "unavailable"
 
-        try:
-            cache_key = f"health-check:{uuid4()}"
-            cache.set(cache_key, "ok", timeout=5)
-            cache_value = cache.get(cache_key)
-            cache.delete(cache_key)
-            if cache_value != "ok":
-                raise RuntimeError("Redis cache returned an unexpected health-check value.")
-        except Exception:
-            redis_status = "unavailable"
+        if redis_enabled:
+            try:
+                cache_key = f"health-check:{uuid4()}"
+                cache.set(cache_key, "ok", timeout=5)
+                cache_value = cache.get(cache_key)
+                cache.delete(cache_key)
+                if cache_value != "ok":
+                    raise RuntimeError("Redis cache returned an unexpected health-check value.")
+            except Exception:
+                redis_status = "unavailable"
 
-        dependencies_healthy = database_status == "ok" and redis_status == "ok"
+        dependencies_healthy = database_status == "ok" and (not redis_enabled or redis_status == "ok")
         payload = {
             "service": "ok" if dependencies_healthy else "degraded",
             "database": database_status,

@@ -154,7 +154,7 @@ Shopping list notes:
 
 | Endpoint | Method | Notes |
 |----------|--------|-------|
-| `/health/` | `GET` | Public readiness check for application, database, and Redis cache |
+| `/health/` | `GET` | Public readiness check for application, database, and Redis cache when enabled |
 | `/admin/` | `GET` | Django admin |
 | `/api/schema/` | `GET` | OpenAPI schema |
 | `/api/docs/` | `GET` | Swagger UI |

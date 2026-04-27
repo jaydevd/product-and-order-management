@@ -1,6 +1,6 @@
 # Product And Order Management API
 
-Django REST Framework API for authentication, user administration, products, and orders. The project uses a custom user model, JWT authentication, PostgreSQL, Redis caching, drf-spectacular OpenAPI docs, UUID primary keys, Unix timestamp fields, and soft delete across core models.
+Django REST Framework API for authentication, user administration, products, and orders. The project uses a custom user model, JWT authentication, PostgreSQL, optional Redis caching, drf-spectacular OpenAPI docs, UUID primary keys, Unix timestamp fields, and soft delete across core models.
 
 ## Implemented Features
 
@@ -27,7 +27,7 @@ Django REST Framework API for authentication, user administration, products, and
 - Filtering with `django-filter`
 - Search by product name and description
 - Ordering and pagination on list endpoints
-- Redis-backed caching on product list and detail responses
+- Optional Redis-backed caching on product list and detail responses
 - Cache invalidation on product and category write operations
 
 ### Order API
@@ -43,7 +43,7 @@ Django REST Framework API for authentication, user administration, products, and
 - Standard Django settings package with environment-specific modules for development, staging, and production
 - Custom exception handler with a consistent response envelope
 - Swagger UI and OpenAPI schema generation with drf-spectacular
-- Docker, PostgreSQL, Redis, and Nginx configuration
+- Docker, PostgreSQL, optional Redis, and Nginx configuration
 - Automated API and model tests
 
 ## Response Format
@@ -83,7 +83,7 @@ pip install -r requirements.txt
 ```
 
 3. Review `.env` and update values if needed.
-4. Start PostgreSQL and Redis, then run:
+4. Start PostgreSQL and, if `ENABLE_REDIS=True`, Redis. Then run:
 
 ```bash
 python manage.py migrate
@@ -211,16 +211,18 @@ Shopping list response notes:
   - Orders: `user`, `status`, `created_at`
   - Shopping: `user`, `product`
 - Partial unique constraints on cart and wishlist rows prevent duplicate active records per `(user, product)` pair, which keeps lookup/update paths simple and efficient.
-- Product read endpoints are cache-backed:
+- Product read endpoints are cache-backed when `ENABLE_REDIS=True`:
   - List responses are cached for 300 seconds
   - Detail responses are cached for 600 seconds
   - Cache invalidation uses versioned keys so write operations can invalidate cached catalog responses without scanning keys
+  - When `ENABLE_REDIS=False`, product reads bypass Redis and fetch directly from the database
 
 ## Caching
 
 - Product list responses are cached for 5 minutes.
 - Product detail responses are cached for 10 minutes.
-- Redis is the default cache backend outside tests.
+- Redis is the default cache backend outside tests when `ENABLE_REDIS=True`.
+- Set `ENABLE_REDIS=False` to disable Redis usage and use direct database reads for cached product endpoints.
 - Cache invalidation uses a versioned key strategy in [products/cache_utils.py](/Users/ztlab78/Desktop/KRA-KPI/Q4-2025-2026/product_and_order_management/products/cache_utils.py).
 
 ## Testing

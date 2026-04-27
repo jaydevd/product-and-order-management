@@ -1,5 +1,7 @@
-from django.core.cache import cache
 from functools import wraps
+
+from django.conf import settings
+from django.core.cache import cache
 from rest_framework.response import Response
 
 
@@ -9,8 +11,16 @@ PRODUCT_DETAIL_CACHE_KEY_PREFIX = "product_detail:"
 PRODUCT_CACHE_KEY_VERSION = "product_cache_version"
 
 
+def is_product_cache_enabled():
+    """Return whether product cache reads/writes should use Redis."""
+    return getattr(settings, "REDIS_ENABLED", True)
+
+
 def get_cache_version():
     """Get current cache version for products."""
+    if not is_product_cache_enabled():
+        return 1
+
     version = cache.get(PRODUCT_CACHE_KEY_VERSION)
     if version is None:
         version = 1
@@ -20,6 +30,9 @@ def get_cache_version():
 
 def increment_cache_version():
     """Increment cache version to invalidate all product caches."""
+    if not is_product_cache_enabled():
+        return 1
+
     version = get_cache_version()
     cache.set(PRODUCT_CACHE_KEY_VERSION, version + 1, None)
     return version + 1
@@ -46,6 +59,9 @@ def cache_product_list(timeout=300):
     def decorator(view_func):
         @wraps(view_func)
         def wrapper(self, request, *args, **kwargs):
+            if not is_product_cache_enabled():
+                return view_func(self, request, *args, **kwargs)
+
             # Generate cache key from query parameters
             query_string = request.query_params.urlencode()
             cache_key = make_product_list_cache_key(query_string)
@@ -77,6 +93,9 @@ def cache_product_detail(timeout=600):
     def decorator(view_func):
         @wraps(view_func)
         def wrapper(self, request, *args, **kwargs):
+            if not is_product_cache_enabled():
+                return view_func(self, request, *args, **kwargs)
+
             product_id = kwargs.get('pk')
             cache_key = make_product_detail_cache_key(product_id)
             
@@ -108,6 +127,9 @@ def invalidate_product_cache(scope='all'):
     This approach works with all cache backends including Redis.
     By incrementing the version, all old cache keys become inaccessible.
     """
+    if not is_product_cache_enabled():
+        return True
+
     if scope == 'all':
         # Invalidate both list and detail caches
         increment_cache_version()
@@ -124,6 +146,8 @@ def clear_all_product_caches():
     Clear all product-related caches by resetting version counter.
     This is more aggressive and should only be used if needed.
     """
+    if not is_product_cache_enabled():
+        return
+
     cache.delete(PRODUCT_CACHE_KEY_VERSION)
     get_cache_version()  # Reinitialize
-

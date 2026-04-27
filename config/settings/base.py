@@ -139,6 +139,7 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 AUTH_USER_MODEL = "user.User"
+REDIS_ENABLED = get_bool_env("ENABLE_REDIS", True)
 
 if IS_TEST_RUN:
     CACHES = {
@@ -146,12 +147,18 @@ if IS_TEST_RUN:
             "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
         }
     }
-else:
+elif REDIS_ENABLED:
     CACHES = {
         "default": {
             "BACKEND": "django.core.cache.backends.redis.RedisCache",
             "LOCATION": os.getenv("REDIS_URL", "redis://redis:6379/1"),
             "TIMEOUT": 300,
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.dummy.DummyCache",
         }
     }
 

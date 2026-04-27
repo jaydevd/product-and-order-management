@@ -1,5 +1,6 @@
 from django.core import mail
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
+from django.test import override_settings
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework import status
@@ -83,6 +84,23 @@ class UserApiTests(APITestCase):
         self.assertEqual(response.data["data"]["service"], "degraded")
         self.assertEqual(response.data["data"]["database"], "ok")
         self.assertEqual(response.data["data"]["redis"], "unavailable")
+
+    @override_settings(REDIS_ENABLED=False)
+    def test_health_check_returns_ready_status_when_redis_disabled(self):
+        with patch("common.views.cache") as mocked_cache:
+            response = self.client.get("/health/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["message"], "Health check passed.")
+        self.assertEqual(
+            response.data["data"],
+            {
+                "service": "ok",
+                "database": "ok",
+                "redis": "disabled",
+            },
+        )
+        mocked_cache.set.assert_not_called()
 
     def test_registration_success(self):
         payload = {

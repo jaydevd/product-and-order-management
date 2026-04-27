@@ -1,5 +1,6 @@
 import logging
 
+from django.conf import settings
 from django.core.cache import cache
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import serializers, status, viewsets
@@ -526,17 +527,20 @@ class ProductViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
 
     def list(self, request, *args, **kwargs):
         """Return a cached or freshly built paginated product catalog response."""
+        cache_key = None
         try:
-            cache_key = make_product_list_cache_key(request.query_params.urlencode(), self.get_product_audience())
-            cached_payload = cache.get(cache_key)
-            if cached_payload is not None:
-                return success_response("Products retrieved successfully.", data=cached_payload)
+            if getattr(settings, "REDIS_ENABLED", True):
+                cache_key = make_product_list_cache_key(request.query_params.urlencode(), self.get_product_audience())
+                cached_payload = cache.get(cache_key)
+                if cached_payload is not None:
+                    return success_response("Products retrieved successfully.", data=cached_payload)
 
             queryset = self.filter_queryset(self.get_queryset())
             page = self.paginate_queryset(queryset)
             serializer = self.get_serializer(page, many=True)
             payload = self.paginator.get_paginated_payload(serializer.data)
-            cache.set(cache_key, payload, 300)
+            if getattr(settings, "REDIS_ENABLED", True):
+                cache.set(cache_key, payload, 300)
             return success_response("Products retrieved successfully.", data=payload)
         except Exception:
             logger.exception(
@@ -547,20 +551,24 @@ class ProductViewSet(ResponseEnvelopeMixin, viewsets.ModelViewSet):
 
     def retrieve(self, request, *args, **kwargs):
         """Return one product, using the audience-specific cache when available."""
+        product = None
+        cache_key = None
         try:
             product = self.get_object()
-            cache_key = make_product_detail_cache_key(product.id, self.get_product_audience())
-            cached_payload = cache.get(cache_key)
-            if cached_payload is not None:
-                return success_response("Product retrieved successfully.", data=cached_payload)
+            if getattr(settings, "REDIS_ENABLED", True):
+                cache_key = make_product_detail_cache_key(product.id, self.get_product_audience())
+                cached_payload = cache.get(cache_key)
+                if cached_payload is not None:
+                    return success_response("Product retrieved successfully.", data=cached_payload)
 
             serializer = self.get_serializer(product)
-            cache.set(cache_key, serializer.data, 600)
+            if getattr(settings, "REDIS_ENABLED", True):
+                cache.set(cache_key, serializer.data, 600)
             return success_response("Product retrieved successfully.", data=serializer.data)
         except Exception:
             logger.exception(
                 "Product detail retrieval failed.",
-                extra={"api": "retrieve_product", "product_id": str(product.id), "cache_key": cache_key},
+                extra={"api": "retrieve_product", "product_id": str(product.id) if product else None, "cache_key": cache_key},
             )
             raise
 

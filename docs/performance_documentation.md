@@ -28,7 +28,7 @@ Indexes are strategically placed alongside foreign keys on common lookup and fil
 
 ## 2. Caching Strategy Explained
 
-To reduce database load and improve response times for read-heavy operations, a caching layer is implemented using **Redis** as the default backend in production environments (falling back to simple `LocMemCache` for test runs).
+To reduce database load and improve response times for read-heavy operations, a caching layer is implemented using **Redis** when `ENABLE_REDIS=True` (falling back to simple `LocMemCache` for test runs). When `ENABLE_REDIS=False`, product reads bypass Redis and query the database directly.
 
 ### Cache Key Versioning
 Instead of tracking complex arrays of keys to manually invalidate, the application implements a cache versioning strategy via `products/cache_utils.py`:
@@ -58,7 +58,7 @@ Instead of tracking complex arrays of keys to manually invalidate, the applicati
 | `POST /api/orders/` | Transaction (Locking) | ~5-7 | 250ms - 350ms |
 
 **Key Takeaways:**
-- Utilizing Redis caching for product endpoints cuts response times by roughly **80-90%** during a cache hit.
+- Utilizing Redis caching for product endpoints cuts response times by roughly **80-90%** during a cache hit when Redis is enabled.
 - Retrieving heavily nested structures like orders involves complex joins and prefetching, but typically stays under 200ms due to index coverage avoiding full table scans.
 
 ## 4. Before/After Optimization Comparisons
@@ -78,7 +78,8 @@ Instead of tracking complex arrays of keys to manually invalidate, the applicati
 ### Product List Caching (Before vs. After)
 **Scenario**: Handling 100 concurrent requests fetching the default first page of products.
 - **Before**: 100 concurrent requests trigger 100 identical database queries. This risks connection pool exhaustion and increases CPU load on the database server.
-- **After (Redis Cache)**: The first request queries the DB and populates the cache. The subsequent 99 requests hit Redis memory directly. Query load is reduced by 99%, ensuring high scalability for catalog navigation.
+- **After (Redis Cache, `ENABLE_REDIS=True`)**: The first request queries the DB and populates the cache. The subsequent 99 requests hit Redis memory directly. Query load is reduced by 99%, ensuring high scalability for catalog navigation.
+- **Redis Disabled (`ENABLE_REDIS=False`)**: Every product read is served from the database, so deployments can run without Redis at the cost of cache-hit performance.
 
 ### Concurrency in Order Creation (Before vs. After)
 **Scenario**: Two distinct users attempt to purchase the final unit of a specific product at the exact same millisecond.

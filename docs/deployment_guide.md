@@ -21,7 +21,8 @@ Before deploying to production, ensure the following environment variables are p
 
 ### Database & Cache
 - [ ] `DATABASE_URL`: Ensure your production database connection string is properly configured (e.g., pointing to your Neon PostgreSQL instance).
-- [ ] `REDIS_URL`: Connection string for your Redis cache and message broker (e.g., `redis://redis_host:6379/1`).
+- [ ] `ENABLE_REDIS`: Set to `True` to use Redis caching or `False` to disable Redis and serve product reads directly from the database.
+- [ ] `REDIS_URL`: Required only when `ENABLE_REDIS=True`; connection string for your Redis cache (e.g., `redis://redis_host:6379/1`).
 
 ### Email/SMTP Settings
 - [ ] `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`: Ensure these are configured properly to allow the system to send emails (e.g., for password resets).
@@ -35,7 +36,7 @@ The application is containerized using Docker, simplifying the environment setup
 ### Prerequisites
 - Docker and Docker Compose installed on your host machine.
 - A remote PostgreSQL database (like Neon) or local database configured.
-- A Redis instance for caching.
+- A Redis instance for caching when `ENABLE_REDIS=True`.
 
 ### Steps to Setup:
 1. **Clone the Repository:**

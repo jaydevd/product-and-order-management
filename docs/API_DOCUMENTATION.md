@@ -343,7 +343,8 @@ GET /products/?category=3d2d5a9a-1111-4c11-9999-1d5f61234567&min_price=100&max_p
 - Product list responses are cached for 300 seconds.
 - Product detail responses are cached for 600 seconds.
 - Product and category create/update/delete operations call cache invalidation.
-- Redis is configured as the default cache backend outside test runs.
+- Redis is configured as the default cache backend outside test runs when `ENABLE_REDIS=True`.
+- When `ENABLE_REDIS=False`, product reads bypass Redis and fetch directly from the database.
 
 ## Orders
 

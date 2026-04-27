@@ -4,10 +4,11 @@ from unittest.mock import patch
 
 from django.core.cache import cache
 from django.core.management import call_command
+from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from products.cache_utils import make_product_detail_cache_key
+from products.cache_utils import invalidate_product_cache, make_product_detail_cache_key
 from products.models import Product, ProductCategory
 # from products.seed_catalog import SEEDED_CATEGORY_COUNT, SEEDED_PRODUCT_COUNT
 from user.models import Role, User
@@ -103,6 +104,51 @@ class ProductApiTests(APITestCase):
         self.assertEqual(response.data["message"], "An unexpected error occurred.")
         self.assertEqual(response.data["errors"]["detail"], "Internal server error.")
         self.assertTrue(any("Product detail retrieval failed." in message for message in captured_logs.output))
+
+    @override_settings(REDIS_ENABLED=False)
+    def test_product_list_fetches_from_database_without_cache_when_redis_disabled(self):
+        self.client.force_authenticate(self.user)
+
+        with patch("products.views.cache") as mocked_cache:
+            response = self.client.get(f"/products/?category={self.category.id}&search=Laptop&page=1&page_size=1")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["data"]["pagination"]["total_items"], 1)
+        self.assert_product_response_shape(
+            response.data["data"]["items"][0],
+            expected_name="Laptop",
+            expected_description="Portable workstation",
+            expected_category=self.category,
+            stock_visible=False,
+        )
+        mocked_cache.get.assert_not_called()
+        mocked_cache.set.assert_not_called()
+
+    @override_settings(REDIS_ENABLED=False)
+    def test_product_detail_fetches_from_database_without_cache_when_redis_disabled(self):
+        self.client.force_authenticate(self.user)
+
+        with patch("products.views.cache") as mocked_cache:
+            response = self.client.get(f"/products/{self.product.id}/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assert_product_response_shape(
+            response.data["data"],
+            expected_name="Laptop",
+            expected_description="Portable workstation",
+            expected_category=self.category,
+            stock_visible=False,
+        )
+        mocked_cache.get.assert_not_called()
+        mocked_cache.set.assert_not_called()
+
+    @override_settings(REDIS_ENABLED=False)
+    def test_product_cache_invalidation_is_noop_when_redis_disabled(self):
+        with patch("products.cache_utils.cache") as mocked_cache:
+            self.assertTrue(invalidate_product_cache(scope="all"))
+
+        mocked_cache.get.assert_not_called()
+        mocked_cache.set.assert_not_called()
 
     def test_manager_can_create_product(self):
         self.client.force_authenticate(self.manager)

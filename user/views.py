@@ -25,6 +25,7 @@ from user.serializers import (
     CustomTokenObtainPairSerializer,
     CustomTokenRefreshSerializer,
     ForgotPasswordSerializer,
+    GoogleAuthSerializer,
     LogoutSerializer,
     PincodeSummarySerializer,
     ProfileSerializer,
@@ -334,6 +335,48 @@ class LoginView(TokenObtainPairView):
             data=response.data,
             status_code=response.status_code,
         )
+
+
+@extend_schema(
+    tags=["Authentication"],
+    request=GoogleAuthSerializer,
+    responses={
+        200: response_with_examples(
+            login_response_serializer,
+            "Google login completed successfully.",
+            openapi_example(
+                "GoogleLoginSuccess",
+                {
+                    "status": 200,
+                    "message": "Google login successful.",
+                    "data": {
+                        "access": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.access",
+                        "refresh": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.refresh",
+                        "user": user_summary_example,
+                    },
+                },
+                "Google login success response",
+                status_codes=["200"],
+            ),
+        ),
+        400: response_with_examples(
+            validation_error_response_serializer,
+            "Validation error response.",
+            validation_error_example,
+        ),
+    },
+)
+class GoogleLoginView(ResponseEnvelopeMixin, GenericAPIView):
+    """Issue project JWTs after validating a Google OAuth authorization code."""
+
+    permission_classes = [AllowAny]
+    serializer_class = GoogleAuthSerializer
+
+    def post(self, request, *args, **kwargs):
+        """Exchange a Google authorization code and return project JWT credentials."""
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return self.success(data=serializer.save(), message="Google login successful.")
 
 
 @extend_schema(

@@ -7,12 +7,18 @@ This guide outlines the authentication flow and the role-based permission matrix
 The application uses **JSON Web Token (JWT)** for secure, stateless authentication using `djangorestframework-simplejwt`.
 
 ### How it Works
-1. **Login/Obtain Token:** A user provides their credentials (e.g., email and password) to the login endpoint.
+1. **Login/Obtain Token:** A user provides their credentials to the password login endpoint or signs in with Google and sends a validated authorization code to `/user/auth/google/`.
 2. **Access & Refresh Tokens:** Upon successful authentication, the server responds with a pair of tokens:
    - **Access Token:** Short-lived token used to authenticate API requests. Default lifetime: **15 minutes**.
    - **Refresh Token:** Long-lived token used to obtain a new access token when it expires. Default lifetime: **7 days**.
 3. **Usage:** The client includes the Access Token in the `Authorization` header of subsequent API requests.
 4. **Token Refresh:** Once the Access Token expires, the client can send the Refresh Token to the refresh endpoint to obtain a new Access Token. 
+
+### Google Sign-In
+
+Google sign-in is an alternate way to obtain this API's JWT pair. The frontend owns the Google redirect flow and OAuth `state` validation. After that, it posts the Google authorization `code` and matching `redirect_uri` to `POST /user/auth/google/`.
+
+The API exchanges the code with Google, verifies the returned ID token, requires a verified email address, links an existing active local user by email, or creates a new `user` role account with an unusable password. Google tokens are not stored; clients refresh only this API's JWTs through `/user/auth/token/refresh/`.
 
 ## 2. Role-Based Permission Matrix
 

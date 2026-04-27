@@ -7,6 +7,7 @@ Django REST Framework API for authentication, user administration, products, and
 ### Authentication
 - Public registration endpoint
 - JWT login returning access and refresh tokens
+- Google OAuth authorization-code login returning the same JWT response shape
 - Token refresh endpoint
 - Logout with refresh token blacklisting
 - Authenticated password change endpoint
@@ -133,6 +134,7 @@ Available services:
 ### Authentication
 - `POST /user/auth/sign-up/`
 - `POST /user/auth/login/`
+- `POST /user/auth/google/`
 - `POST /user/auth/token/refresh/`
 - `POST /user/auth/logout/`
 - `POST /user/auth/change-password/`
@@ -140,6 +142,12 @@ Available services:
 - `POST /user/auth/reset-password/`
 - `GET /user/auth/profile/`
 - `PATCH /user/auth/profile/`
+
+Google login flow:
+- The frontend sends the user through Google OAuth and validates the OAuth `state`.
+- The frontend posts `code` and `redirect_uri` to `POST /user/auth/google/`.
+- The API exchanges the code with Google, verifies the Google ID token, then returns `access`, `refresh`, and `user` in the same envelope as password login.
+- Configure `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `GOOGLE_OAUTH_ALLOWED_REDIRECT_URIS` before enabling this endpoint.
 
 ### User Management
 - `GET /user/addresses/`

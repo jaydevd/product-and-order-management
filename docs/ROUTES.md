@@ -8,6 +8,7 @@ This file is the concise route index for the current codebase.
 |----------|--------|------|-------|
 | `/user/auth/sign-up/` | `POST` | No | Public registration; only `user` role allowed |
 | `/user/auth/login/` | `POST` | No | Returns access and refresh JWT tokens |
+| `/user/auth/google/` | `POST` | No | Exchanges a Google OAuth authorization code for access and refresh JWT tokens |
 | `/user/auth/token/refresh/` | `POST` | No | Refreshes access token and may rotate refresh token |
 | `/user/auth/logout/` | `POST` | Yes | Blacklists the submitted refresh token |
 | `/user/auth/change-password/` | `POST` | Yes | Logged-in user password change; requires old, new, and confirm password |

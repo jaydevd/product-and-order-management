@@ -83,6 +83,26 @@ Example response:
 }
 ```
 
+### Google Login
+
+`POST /user/auth/google/`
+
+The frontend must complete the Google OAuth redirect flow and validate OAuth `state`, then submit the authorization code to the API.
+
+```json
+{
+  "code": "google-authorization-code",
+  "redirect_uri": "http://localhost:3000/auth/google/callback"
+}
+```
+
+Notes:
+- `redirect_uri` must match one of `GOOGLE_OAUTH_ALLOWED_REDIRECT_URIS`.
+- If exactly one redirect URI is configured, `redirect_uri` may be omitted.
+- The API exchanges the code with Google, verifies the returned ID token, and requires a verified Google email.
+- Existing active users are linked by email; new users are created with role `user` and an unusable password.
+- The response matches password login and returns `access`, `refresh`, and `user`.
+
 ### Token Refresh
 
 `POST /user/auth/token/refresh/`

@@ -1,10 +1,12 @@
 from django.core import mail
+from django.test import override_settings
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
+from rest_framework import serializers
 from rest_framework import status
 from rest_framework.test import APITestCase
-from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 from unittest.mock import patch
 
 from user.models import CityMaster, PincodeMaster, Role, StateMaster, User, UserAddress
@@ -111,6 +113,221 @@ class UserApiTests(APITestCase):
         self.assertIn("refresh", response.data["data"])
         self.assertEqual(response.data["data"]["user"]["id"], str(self.user.id))
         self.assertNotIn("role_display", response.data["data"]["user"])
+
+    @override_settings(
+        GOOGLE_OAUTH_CLIENT_ID="google-client-id",
+        GOOGLE_OAUTH_CLIENT_SECRET="google-client-secret",
+        GOOGLE_OAUTH_ALLOWED_REDIRECT_URIS=["http://localhost:3000/auth/google/callback"],
+    )
+    def test_google_login_links_existing_active_user_and_returns_tokens(self):
+        with patch(
+            "user.serializers.GoogleAuthSerializer._exchange_authorization_code",
+            return_value={"id_token": "google-id-token"},
+        ) as exchange_mock:
+            with patch(
+                "user.serializers.GoogleAuthSerializer._verify_id_token",
+                return_value={
+                    "iss": "accounts.google.com",
+                    "email": self.user.email,
+                    "email_verified": True,
+                    "given_name": "Normal",
+                    "family_name": "User",
+                },
+            ):
+                response = self.client.post(
+                    "/user/auth/google/",
+                    {
+                        "code": "auth-code",
+                        "redirect_uri": "http://localhost:3000/auth/google/callback",
+                    },
+                    format="json",
+                )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["message"], "Google login successful.")
+        self.assertIn("access", response.data["data"])
+        self.assertIn("refresh", response.data["data"])
+        self.assertEqual(response.data["data"]["user"]["id"], str(self.user.id))
+        self.assertEqual(AccessToken(response.data["data"]["access"])["role"], Role.USER)
+        exchange_mock.assert_called_once_with(
+            code="auth-code",
+            redirect_uri="http://localhost:3000/auth/google/callback",
+            client_id="google-client-id",
+            client_secret="google-client-secret",
+        )
+
+    @override_settings(
+        GOOGLE_OAUTH_CLIENT_ID="google-client-id",
+        GOOGLE_OAUTH_CLIENT_SECRET="google-client-secret",
+        GOOGLE_OAUTH_ALLOWED_REDIRECT_URIS=["http://localhost:3000/auth/google/callback"],
+    )
+    def test_google_login_creates_new_user_with_unusable_password(self):
+        with patch(
+            "user.serializers.GoogleAuthSerializer._exchange_authorization_code",
+            return_value={"id_token": "google-id-token"},
+        ):
+            with patch(
+                "user.serializers.GoogleAuthSerializer._verify_id_token",
+                return_value={
+                    "iss": "accounts.google.com",
+                    "email": "google.user@example.com",
+                    "email_verified": True,
+                    "given_name": "Google",
+                    "family_name": "User",
+                },
+            ):
+                response = self.client.post(
+                    "/user/auth/google/",
+                    {
+                        "code": "auth-code",
+                        "redirect_uri": "http://localhost:3000/auth/google/callback",
+                    },
+                    format="json",
+                )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        created_user = User.objects.get(email="google.user@example.com")
+        self.assertEqual(created_user.role, Role.USER)
+        self.assertEqual(created_user.first_name, "Google")
+        self.assertEqual(created_user.last_name, "User")
+        self.assertFalse(created_user.has_usable_password())
+        self.assertEqual(response.data["data"]["user"]["id"], str(created_user.id))
+
+    @override_settings(
+        GOOGLE_OAUTH_CLIENT_ID="google-client-id",
+        GOOGLE_OAUTH_CLIENT_SECRET="google-client-secret",
+        GOOGLE_OAUTH_ALLOWED_REDIRECT_URIS=["http://localhost:3000/auth/google/callback"],
+    )
+    def test_google_login_rejects_unverified_email(self):
+        with patch(
+            "user.serializers.GoogleAuthSerializer._exchange_authorization_code",
+            return_value={"id_token": "google-id-token"},
+        ):
+            with patch(
+                "user.serializers.GoogleAuthSerializer._verify_id_token",
+                return_value={
+                    "iss": "accounts.google.com",
+                    "email": "unverified@example.com",
+                    "email_verified": False,
+                    "given_name": "Unverified",
+                    "family_name": "User",
+                },
+            ):
+                response = self.client.post(
+                    "/user/auth/google/",
+                    {
+                        "code": "auth-code",
+                        "redirect_uri": "http://localhost:3000/auth/google/callback",
+                    },
+                    format="json",
+                )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["errors"]["email"], ["Google account email must be verified."])
+
+    @override_settings(
+        GOOGLE_OAUTH_CLIENT_ID="google-client-id",
+        GOOGLE_OAUTH_CLIENT_SECRET="google-client-secret",
+        GOOGLE_OAUTH_ALLOWED_REDIRECT_URIS=["http://localhost:3000/auth/google/callback"],
+    )
+    def test_google_login_rejects_missing_code(self):
+        response = self.client.post(
+            "/user/auth/google/",
+            {"redirect_uri": "http://localhost:3000/auth/google/callback"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("code", response.data["errors"])
+
+    @override_settings(
+        GOOGLE_OAUTH_CLIENT_ID="google-client-id",
+        GOOGLE_OAUTH_CLIENT_SECRET="google-client-secret",
+        GOOGLE_OAUTH_ALLOWED_REDIRECT_URIS=["http://localhost:3000/auth/google/callback"],
+    )
+    def test_google_login_rejects_invalid_code_exchange(self):
+        with patch(
+            "user.serializers.GoogleAuthSerializer._exchange_authorization_code",
+            side_effect=serializers.ValidationError({"code": "Could not exchange Google authorization code."}),
+        ):
+            response = self.client.post(
+                "/user/auth/google/",
+                {
+                    "code": "invalid-code",
+                    "redirect_uri": "http://localhost:3000/auth/google/callback",
+                },
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["errors"]["code"], ["Could not exchange Google authorization code."])
+
+    @override_settings(
+        GOOGLE_OAUTH_CLIENT_ID="google-client-id",
+        GOOGLE_OAUTH_CLIENT_SECRET="google-client-secret",
+        GOOGLE_OAUTH_ALLOWED_REDIRECT_URIS=["http://localhost:3000/auth/google/callback"],
+    )
+    def test_google_login_rejects_unallowed_redirect_uri(self):
+        response = self.client.post(
+            "/user/auth/google/",
+            {
+                "code": "auth-code",
+                "redirect_uri": "http://localhost:3000/other/callback",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["errors"]["redirect_uri"], ["redirect_uri is not allowed."])
+
+    @override_settings(
+        GOOGLE_OAUTH_CLIENT_ID="",
+        GOOGLE_OAUTH_CLIENT_SECRET="",
+        GOOGLE_OAUTH_ALLOWED_REDIRECT_URIS=[],
+    )
+    def test_google_login_fails_cleanly_when_settings_are_missing(self):
+        response = self.client.post(
+            "/user/auth/google/",
+            {"code": "auth-code", "redirect_uri": "http://localhost:3000/auth/google/callback"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["errors"]["google"], ["Google authentication is not configured."])
+
+    @override_settings(
+        GOOGLE_OAUTH_CLIENT_ID="google-client-id",
+        GOOGLE_OAUTH_CLIENT_SECRET="google-client-secret",
+        GOOGLE_OAUTH_ALLOWED_REDIRECT_URIS=["http://localhost:3000/auth/google/callback"],
+    )
+    def test_google_login_rejects_soft_deleted_matching_email(self):
+        self.user.soft_delete()
+
+        with patch(
+            "user.serializers.GoogleAuthSerializer._exchange_authorization_code",
+            return_value={"id_token": "google-id-token"},
+        ):
+            with patch(
+                "user.serializers.GoogleAuthSerializer._verify_id_token",
+                return_value={
+                    "iss": "accounts.google.com",
+                    "email": self.user.email,
+                    "email_verified": True,
+                    "given_name": "Normal",
+                    "family_name": "User",
+                },
+            ):
+                response = self.client.post(
+                    "/user/auth/google/",
+                    {
+                        "code": "auth-code",
+                        "redirect_uri": "http://localhost:3000/auth/google/callback",
+                    },
+                    format="json",
+                )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["errors"]["email"], ["This account is no longer available."])
 
     def test_token_refresh_returns_envelope(self):
         refresh = str(RefreshToken.for_user(self.user))

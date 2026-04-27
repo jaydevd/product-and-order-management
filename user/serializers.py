@@ -1,5 +1,7 @@
 import logging
+from importlib import import_module
 
+from django.conf import settings
 from django.contrib.auth import password_validation
 from django.contrib.auth.models import update_last_login
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
@@ -17,6 +19,9 @@ from user.validators import INDIA_COUNTRY_CODE, phone_number_validator
 
 password_reset_token_generator = PasswordResetTokenGenerator()
 logger = logging.getLogger(__name__)
+
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_ISSUERS = {"accounts.google.com", "https://accounts.google.com"}
 
 
 def _validate_phone_number(value):
@@ -461,6 +466,150 @@ class LogoutSerializer(serializers.Serializer):
                 extra={"serializer": "LogoutSerializer"},
             )
             raise
+
+
+class GoogleAuthSerializer(serializers.Serializer):
+    """Exchange a Google authorization code for project JWT credentials."""
+
+    code = serializers.CharField(write_only=True, trim_whitespace=True)
+    redirect_uri = serializers.CharField(write_only=True, required=False, allow_blank=False)
+
+    default_error_messages = {
+        "missing_config": "Google authentication is not configured.",
+        "redirect_uri_required": "redirect_uri is required when multiple Google redirect URIs are configured.",
+        "redirect_uri_not_allowed": "redirect_uri is not allowed.",
+        "token_exchange_failed": "Could not exchange Google authorization code.",
+        "missing_id_token": "Google token response did not include an ID token.",
+        "invalid_id_token": "Google ID token is invalid.",
+        "email_required": "Google account email is required.",
+        "email_unverified": "Google account email must be verified.",
+        "deleted_user": "This account is no longer available.",
+        "name_required": "Google account must include first and last name.",
+    }
+
+    def validate(self, attrs):
+        client_id = getattr(settings, "GOOGLE_OAUTH_CLIENT_ID", "")
+        client_secret = getattr(settings, "GOOGLE_OAUTH_CLIENT_SECRET", "")
+        allowed_redirect_uris = getattr(settings, "GOOGLE_OAUTH_ALLOWED_REDIRECT_URIS", [])
+
+        if not client_id or not client_secret or not allowed_redirect_uris:
+            raise serializers.ValidationError({"google": self.error_messages["missing_config"]})
+
+        redirect_uri = attrs.get("redirect_uri")
+        if not redirect_uri:
+            if len(allowed_redirect_uris) != 1:
+                raise serializers.ValidationError({"redirect_uri": self.error_messages["redirect_uri_required"]})
+            redirect_uri = allowed_redirect_uris[0]
+        elif redirect_uri not in allowed_redirect_uris:
+            raise serializers.ValidationError({"redirect_uri": self.error_messages["redirect_uri_not_allowed"]})
+
+        token_data = self._exchange_authorization_code(
+            code=attrs["code"],
+            redirect_uri=redirect_uri,
+            client_id=client_id,
+            client_secret=client_secret,
+        )
+        id_token = token_data.get("id_token")
+        if not id_token:
+            raise serializers.ValidationError({"code": self.error_messages["missing_id_token"]})
+
+        google_user = self._verify_id_token(id_token=id_token, client_id=client_id)
+        user = self._resolve_user(google_user)
+        attrs["user"] = user
+        return attrs
+
+    def _exchange_authorization_code(self, *, code, redirect_uri, client_id, client_secret):
+        try:
+            requests = import_module("requests")
+        except ImportError as exc:
+            logger.exception("Google auth dependency is missing.", extra={"serializer": "GoogleAuthSerializer"})
+            raise serializers.ValidationError({"google": self.error_messages["missing_config"]}) from exc
+
+        payload = {
+            "code": code,
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "redirect_uri": redirect_uri,
+            "grant_type": "authorization_code",
+        }
+
+        try:
+            response = requests.post(GOOGLE_TOKEN_URL, data=payload, timeout=10)
+            token_data = response.json()
+        except Exception as exc:
+            logger.warning(
+                "Google authorization code exchange failed.",
+                extra={"serializer": "GoogleAuthSerializer"},
+            )
+            raise serializers.ValidationError({"code": self.error_messages["token_exchange_failed"]}) from exc
+
+        if response.status_code >= 400:
+            raise serializers.ValidationError({"code": self.error_messages["token_exchange_failed"]})
+        return token_data
+
+    def _verify_id_token(self, *, id_token, client_id):
+        try:
+            google_requests = import_module("google.auth.transport.requests")
+            google_id_token = import_module("google.oauth2.id_token")
+        except ImportError as exc:
+            logger.exception("Google auth dependency is missing.", extra={"serializer": "GoogleAuthSerializer"})
+            raise serializers.ValidationError({"google": self.error_messages["missing_config"]}) from exc
+
+        try:
+            request = google_requests.Request()
+            token_info = google_id_token.verify_oauth2_token(id_token, request, client_id)
+        except Exception as exc:
+            raise serializers.ValidationError({"code": self.error_messages["invalid_id_token"]}) from exc
+
+        if token_info.get("iss") not in GOOGLE_ISSUERS:
+            raise serializers.ValidationError({"code": self.error_messages["invalid_id_token"]})
+        return token_info
+
+    def _resolve_user(self, google_user):
+        email = google_user.get("email")
+        if not email:
+            raise serializers.ValidationError({"email": self.error_messages["email_required"]})
+        if google_user.get("email_verified") is not True:
+            raise serializers.ValidationError({"email": self.error_messages["email_unverified"]})
+
+        existing_user = User.all_objects.filter(email__iexact=email).first()
+        if existing_user:
+            if existing_user.is_deleted or not existing_user.is_active:
+                raise serializers.ValidationError({"email": self.error_messages["deleted_user"]})
+            return existing_user
+
+        first_name, last_name = self._extract_names(google_user)
+        if not first_name or not last_name:
+            raise serializers.ValidationError({"name": self.error_messages["name_required"]})
+
+        user = User(email=User.objects.normalize_email(email), first_name=first_name, last_name=last_name, role=Role.USER)
+        user.set_unusable_password()
+        user.save()
+        return user
+
+    def _extract_names(self, google_user):
+        first_name = (google_user.get("given_name") or "").strip()
+        last_name = (google_user.get("family_name") or "").strip()
+        full_name = (google_user.get("name") or "").strip()
+
+        if (not first_name or not last_name) and full_name:
+            name_parts = full_name.split()
+            if not first_name and name_parts:
+                first_name = name_parts[0]
+            if not last_name and len(name_parts) > 1:
+                last_name = " ".join(name_parts[1:])
+
+        return first_name, last_name
+
+    def save(self, **kwargs):
+        user = self.validated_data["user"]
+        refresh = CustomTokenObtainPairSerializer.get_token(user)
+        update_last_login(None, user)
+        return {
+            "access": str(refresh.access_token),
+            "refresh": str(refresh),
+            "user": UserSummarySerializer(user).data,
+        }
 
 
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
